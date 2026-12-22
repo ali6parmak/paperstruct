@@ -1,0 +1,351 @@
+{
+  "manifest": {
+    "name": "opendatalab/OmniDocBench",
+    "revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+    "annotation_file": "OmniDocBench.json"
+  },
+  "models": [
+    {
+      "model": "Docling Layout Heron",
+      "family": "docling",
+      "backend": "Transformers RT-DETRv2 (PyTorch)",
+      "device": "torch 2.16.0+cu132 cuda:0",
+      "model_bytes": 171658996,
+      "model_revision": "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8",
+      "model_sha256": null,
+      "confidence_threshold": 0.05,
+      "warmup_pages": 2,
+      "input_size": 640,
+      "latency": {
+        "mean_ms_per_page": 37.515,
+        "median_ms_per_page": 23.595,
+        "p95_ms_per_page": 129.104,
+        "total_ms": 1875.754,
+        "pages": 50
+      },
+      "peak_rss_mb": 4025.5,
+      "gpu_peak_mb": 592.0,
+      "torch_version": "2.16.0+cu132",
+      "torch_peak_allocated_mb": 289.9,
+      "torch_peak_reserved_mb": 334.0,
+      "mAP50": 0.5611,
+      "mAP50_predicted_classes": 0.5611,
+      "predicted_classes": [
+        "text",
+        "title",
+        "table",
+        "picture",
+        "formula",
+        "caption",
+        "footnote",
+        "page_header",
+        "page_footer"
+      ],
+      "classes_evaluated": 9,
+      "per_class": {
+        "text": {
+          "gt": 721,
+          "predictions": 4759,
+          "ap50": 0.6236
+        },
+        "title": {
+          "gt": 243,
+          "predictions": 1449,
+          "ap50": 0.5516
+        },
+        "table": {
+          "gt": 116,
+          "predictions": 508,
+          "ap50": 0.7422
+        },
+        "picture": {
+          "gt": 127,
+          "predictions": 1186,
+          "ap50": 0.7058
+        },
+        "formula": {
+          "gt": 46,
+          "predictions": 271,
+          "ap50": 0.4217
+        },
+        "caption": {
+          "gt": 184,
+          "predictions": 649,
+          "ap50": 0.3538
+        },
+        "footnote": {
+          "gt": 85,
+          "predictions": 345,
+          "ap50": 0.4185
+        },
+        "page_header": {
+          "gt": 71,
+          "predictions": 433,
+          "ap50": 0.6266
+        },
+        "page_footer": {
+          "gt": 79,
+          "predictions": 491,
+          "ap50": 0.6065
+        }
+      },
+      "source_file": "benchmarks/layout_compare/results/docling-heron-gpu.json"
+    },
+    {
+      "model": "PP-DocLayoutV4",
+      "family": "paperstruct",
+      "backend": "ONNX Runtime",
+      "device": "onnxruntime 1.32.0 CPUExecutionProvider",
+      "model_bytes": 153111775,
+      "model_revision": "c13cb9ad9cc1dcfc8f7752fe3f1ed4481b422a69",
+      "model_sha256": "800db25f046af9395f7acde36c51a93fe2fce8019cfbb1bacb5a663d83a4c233",
+      "confidence_threshold": 0.05,
+      "warmup_pages": 2,
+      "input_size": 800,
+      "latency": {
+        "mean_ms_per_page": 1601.496,
+        "median_ms_per_page": 1595.602,
+        "p95_ms_per_page": 1638.967,
+        "total_ms": 80074.8,
+        "pages": 50
+      },
+      "peak_rss_mb": 2528.9,
+      "gpu_peak_mb": null,
+      "torch_version": null,
+      "torch_peak_allocated_mb": null,
+      "torch_peak_reserved_mb": null,
+      "mAP50": 0.5303,
+      "mAP50_predicted_classes": 0.5303,
+      "predicted_classes": [
+        "text",
+        "title",
+        "table",
+        "picture",
+        "formula",
+        "caption",
+        "footnote",
+        "page_header",
+        "page_footer"
+      ],
+      "classes_evaluated": 9,
+      "per_class": {
+        "text": {
+          "gt": 721,
+          "predictions": 1367,
+          "ap50": 0.7153
+        },
+        "title": {
+          "gt": 243,
+          "predictions": 244,
+          "ap50": 0.4907
+        },
+        "table": {
+          "gt": 116,
+          "predictions": 203,
+          "ap50": 0.7857
+        },
+        "picture": {
+          "gt": 127,
+          "predictions": 405,
+          "ap50": 0.6494
+        },
+        "formula": {
+          "gt": 46,
+          "predictions": 1668,
+          "ap50": 0.2553
+        },
+        "caption": {
+          "gt": 184,
+          "predictions": 235,
+          "ap50": 0.253
+        },
+        "footnote": {
+          "gt": 85,
+          "predictions": 152,
+          "ap50": 0.643
+        },
+        "page_header": {
+          "gt": 71,
+          "predictions": 108,
+          "ap50": 0.6104
+        },
+        "page_footer": {
+          "gt": 79,
+          "predictions": 76,
+          "ap50": 0.3698
+        }
+      },
+      "source_file": "benchmarks/layout_compare/results/paperstruct-cpu.json"
+    },
+    {
+      "model": "PP-DocLayoutV4",
+      "family": "paperstruct",
+      "backend": "ONNX Runtime",
+      "device": "onnxruntime 1.32.0 CUDAExecutionProvider",
+      "model_bytes": 153111775,
+      "model_revision": "c13cb9ad9cc1dcfc8f7752fe3f1ed4481b422a69",
+      "model_sha256": "800db25f046af9395f7acde36c51a93fe2fce8019cfbb1bacb5a663d83a4c233",
+      "confidence_threshold": 0.05,
+      "warmup_pages": 2,
+      "input_size": 800,
+      "latency": {
+        "mean_ms_per_page": 59.826,
+        "median_ms_per_page": 52.47,
+        "p95_ms_per_page": 98.386,
+        "total_ms": 2991.322,
+        "pages": 50
+      },
+      "peak_rss_mb": 3728.6,
+      "gpu_peak_mb": 754.0,
+      "torch_version": null,
+      "torch_peak_allocated_mb": null,
+      "torch_peak_reserved_mb": null,
+      "mAP50": 0.5297,
+      "mAP50_predicted_classes": 0.5297,
+      "predicted_classes": [
+        "text",
+        "title",
+        "table",
+        "picture",
+        "formula",
+        "caption",
+        "footnote",
+        "page_header",
+        "page_footer"
+      ],
+      "classes_evaluated": 9,
+      "per_class": {
+        "text": {
+          "gt": 721,
+          "predictions": 1367,
+          "ap50": 0.7153
+        },
+        "title": {
+          "gt": 243,
+          "predictions": 243,
+          "ap50": 0.4908
+        },
+        "table": {
+          "gt": 116,
+          "predictions": 202,
+          "ap50": 0.7805
+        },
+        "picture": {
+          "gt": 127,
+          "predictions": 407,
+          "ap50": 0.6493
+        },
+        "formula": {
+          "gt": 46,
+          "predictions": 1662,
+          "ap50": 0.2552
+        },
+        "caption": {
+          "gt": 184,
+          "predictions": 234,
+          "ap50": 0.2532
+        },
+        "footnote": {
+          "gt": 85,
+          "predictions": 152,
+          "ap50": 0.6427
+        },
+        "page_header": {
+          "gt": 71,
+          "predictions": 107,
+          "ap50": 0.6104
+        },
+        "page_footer": {
+          "gt": 79,
+          "predictions": 76,
+          "ap50": 0.3698
+        }
+      },
+      "source_file": "benchmarks/layout_compare/results/paperstruct-gpu.json"
+    },
+    {
+      "model": "DocLayout-YOLO DocStructBench",
+      "family": "doclayout-yolo",
+      "backend": "PyTorch YOLOv10",
+      "device": "torch 2.16.0+cu132 cuda:0",
+      "model_bytes": 40709302,
+      "model_revision": "8c3299a30b8ff29a1503c4431b035b93220f7b11",
+      "model_sha256": null,
+      "confidence_threshold": 0.05,
+      "warmup_pages": 2,
+      "input_size": 1024,
+      "latency": {
+        "mean_ms_per_page": 41.719,
+        "median_ms_per_page": 30.895,
+        "p95_ms_per_page": 112.753,
+        "total_ms": 2085.934,
+        "pages": 50
+      },
+      "peak_rss_mb": 3562.3,
+      "gpu_peak_mb": 818.0,
+      "torch_version": "2.16.0+cu132",
+      "torch_peak_allocated_mb": 224.1,
+      "torch_peak_reserved_mb": 536.0,
+      "mAP50": 0.422,
+      "mAP50_predicted_classes": 0.5426,
+      "predicted_classes": [
+        "text",
+        "title",
+        "table",
+        "picture",
+        "formula",
+        "caption",
+        "footnote"
+      ],
+      "classes_evaluated": 9,
+      "per_class": {
+        "text": {
+          "gt": 721,
+          "predictions": 815,
+          "ap50": 0.6178
+        },
+        "title": {
+          "gt": 243,
+          "predictions": 239,
+          "ap50": 0.4717
+        },
+        "table": {
+          "gt": 116,
+          "predictions": 103,
+          "ap50": 0.5813
+        },
+        "picture": {
+          "gt": 127,
+          "predictions": 214,
+          "ap50": 0.6509
+        },
+        "formula": {
+          "gt": 46,
+          "predictions": 34,
+          "ap50": 0.5297
+        },
+        "caption": {
+          "gt": 184,
+          "predictions": 225,
+          "ap50": 0.4831
+        },
+        "footnote": {
+          "gt": 85,
+          "predictions": 89,
+          "ap50": 0.4639
+        },
+        "page_header": {
+          "gt": 71,
+          "predictions": 0,
+          "ap50": 0.0
+        },
+        "page_footer": {
+          "gt": 79,
+          "predictions": 0,
+          "ap50": 0.0
+        }
+      },
+      "source_file": "benchmarks/layout_compare/results/doclayout-yolo-gpu.json"
+    }
+  ]
+}

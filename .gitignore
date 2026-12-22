@@ -43,3 +43,7 @@ tests/output/
 benchmarks/output/
 /out/
 screenshots/*.tmp
+
+# Raw per-page benchmark outputs are regenerated; commit the summary only.
+benchmarks/layout_compare/results/*.json
+!benchmarks/layout_compare/results/summary.json

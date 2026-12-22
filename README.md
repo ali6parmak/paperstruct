@@ -50,7 +50,7 @@ uv run paperstruct serve
 Open **http://127.0.0.1:8763** for the UI and **http://127.0.0.1:8763/docs** for the OpenAPI docs.
 
 - On first neural analysis Paperstruct downloads the 153 MB PP-DocLayoutV4 ONNX model to `~/.cache/paperstruct/models` and verifies its SHA-256. Later runs are offline.
-- On a clean CPU machine a page takes roughly 2–4 seconds; with GPU ONNX Runtime it uses CUDA automatically.
+- On CPU, layout inference takes about 1.6 s/page and full analysis roughly 2–4 s/page; on an RTX 4070 Ti SUPER with ONNX Runtime GPU it drops to ~52 ms/page for layout. CUDA is used automatically when `onnxruntime-gpu` is installed.
 - Try the bundled sample: `examples/sample.pdf` (or `examples/table.pdf`).
 
 ### Optional extras
@@ -379,28 +379,44 @@ Full research notes and rejected alternatives are in [`docs/DECISIONS.md`](docs/
 
 ## Benchmarks
 
-The repository includes a regression/evaluation harness on real fixture PDFs: `benchmarks/evaluate.py` with hand-curated golden cases in `benchmarks/golden/cases.json`. It checks required/forbidden segment types, region recall (type + IoU ≥ 0.5 + text substring), text retention versus the PDF text layer, reading-order term sequence, table cell F1, formula LaTeX presence, Markdown assertions, latency and peak RSS.
+Two benchmarks are included: a CPU regression harness on the project's fixture PDFs, and a reproducible multi-model layout comparison on a public subset. See [`benchmarks/layout_compare/README.md`](benchmarks/layout_compare/README.md) for full methodology, per-class AP and exact reproduction commands.
+
+### Regression harness on fixture PDFs (CPU)
+
+`benchmarks/evaluate.py` + `benchmarks/golden/cases.json` check required/forbidden segment types, region recall (type + IoU ≥ 0.5 + text substring), text retention versus the PDF text layer, reading-order term sequence, table cell F1, formula LaTeX presence, Markdown assertions, latency and peak RSS.
 
 ```bash
 uv run python benchmarks/evaluate.py --layout pp-doclayout-v4 --json benchmarks/results/pp-doclayout-v4.json
 uv run python benchmarks/evaluate.py --layout heuristic --json benchmarks/results/heuristic.json
 ```
 
-Measured on 2026-12-22: 28 logical cores, x86-64, ONNX Runtime 1.32 CPU (8 intra-op threads), formula extra installed, fixture set (8 cases, 15 pages, including OCR case):
+Measured on 2026-12-22 on **CPU only** (x86-64, 28 logical cores, ONNX Runtime 1.32 CPU build, 8 intra-op threads, formula extra installed, 8 cases / 15 pages including an OCR case):
 
-| Metric | PP-DocLayoutV4 (default) | Heuristic offline fallback |
+| Metric | PP-DocLayoutV4 (CPU, default) | Heuristic offline fallback (CPU) |
 |---|---:|---:|
 | Golden cases passed | **8 / 8** | 3 / 8 |
-| Aggregate pipeline time | 30.0 s · **1.99 s/page** | 1.4 s · **79 ms/page** |
-| Layout-only warm inference | **1.73–1.97 s/page** (inference + pre/post, warm session, 6 pages) | — |
-| Peak RSS (whole benchmark process) | ~1.40 GB (layout + OCR + formula models) | ~0.71 GB |
+| Aggregate pipeline time (CPU) | 30.0 s · **1.99 s/page** | 1.4 s · **79 ms/page** |
+| Peak RSS (CPU, whole benchmark process) | ~1.40 GB (layout + OCR + formula models) | ~0.71 GB |
 | Mean text retention | **1.000** | 1.000 |
 | Reading-order term accuracy | **1.000** | 1.000 |
 | Golden region recall (10 regions, 4 fixtures) | **1.000** | 0.300 |
 | Markdown checks | **24 / 24** | 19 / 23 |
 | Table cell F1 (`table.pdf`) | **1.000** | 1.000 |
 
-Notes: the fixture set is deliberately small and hand-annotated as a regression guard; these are not DocLayNet mAP claims. The heuristic backend is an explicitly selected offline/no-download mode, not a silent quality downgrade. Third-party (OmniDocStructBench, Nov 2026) numbers for PP-DocLayoutV4 were 85.0% translation-ready on OmniDocBench and 82.1% on DocLayNet with 90.4% pages in reading order; GPU throughput depends on the installed ONNX Runtime build. Time includes the first-run files only when cold; the measured run reused cached weights.
+These are CPU-only regression numbers; they are not GPU latency or DocLayNet mAP claims. The heuristic backend is an explicitly selected offline/no-download mode, not a silent quality downgrade. The timed runs reused cached weights, so first-run downloads are not included.
+
+### Multi-model layout benchmark (CPU + GPU)
+
+[`benchmarks/layout_compare`](benchmarks/layout_compare/README.md) runs PP-DocLayoutV4, Docling Layout Heron and DocLayout-YOLO on the same 50-page pinned OmniDocBench subset (1,672 ground-truth boxes; a stratified stress subset, not a random sample) in a merged 9-class DocLayNet-style taxonomy. Measured on an **RTX 4070 Ti SUPER 16 GB** (driver 620.85.02, PyTorch 2.16.0+cu132, ONNX Runtime 1.32.0) and the same machine's CPU; warm sessions with 2 warmup pages, single-page inference, model calls timed including preprocessing/postprocessing but excluding PNG decode:
+
+| Model | Device | mAP@0.5 (9 classes) | Median ms/page | Mean ms/page | Peak RSS | GPU memory | Weights |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Docling Layout Heron (RT-DETRv2) | CUDA | **0.561** | **23.6** | 37.5 | 4.03 GB | 592 MB | 172 MB |
+| PP-DocLayoutV4 | CUDA | 0.530 | 52.5 | 59.8 | 3.73 GB | 754 MB | 153 MB |
+| DocLayout-YOLO DocStructBench | CUDA | 0.422 | 30.9 | 41.7 | 3.56 GB | 818 MB | 41 MB |
+| PP-DocLayoutV4 | CPU (8 threads) | 0.530 | 1595.6 | 1601.5 | 2.53 GB | — | 153 MB |
+
+GPU acceleration cuts PP-DocLayoutV4 median layout latency from **1.60 s/page to 52.5 ms/page (30.4×)** on this setup. On the seven classes all three models predict, mAP is close (Docling 0.545, PP-DocLayoutV4 0.541, DocLayout-YOLO 0.543); DocLayout-YOLO's DocStructBench checkpoint has no page header/footer classes. This benchmark scores **layout detection only** — reading order, table structure, formula LaTeX, OCR and Markdown quality are covered by the fixture harness above. Results are indicative (small stratified subset; possible OmniDocBench training overlap for some models); full per-class AP and caveats are in [`benchmarks/layout_compare/README.md`](benchmarks/layout_compare/README.md).
 
 ## Configuration
 
@@ -483,7 +499,7 @@ uv pip install --python /tmp/paperstruct-wheel/bin/python dist/*.whl
 
 ## Honest limits
 
-- **Layout is one page at a time.** The exported PP-DocLayoutV4 graph is batch-1; rendering/OCR are batched around it. CPU inference is ~2 s/page; expect GPU to help substantially with `onnxruntime-gpu`.
+- **Layout is one page at a time.** The exported PP-DocLayoutV4 graph is batch-1; rendering/OCR are batched around it. Measured layout-only latency is ~1.6 s/page on CPU and ~52 ms/page on an RTX 4070 Ti SUPER with `onnxruntime-gpu`; see Benchmarks for methodology.
 - **Table structure is model-limited.** Digital tables use pdfplumber grids; with `uv sync --extra tables`, SLANet-Plus reconstructs scanned/borderless table crops into HTML with OCR. Extremely dense merged-cell, rotated or handwritten tables can still be incomplete; failures fall back to OCR text and remain editable. Without the extra, scans keep OCR text only.
 - **Formula LaTeX needs the `formula` extra.** Quality is model-limited (see `formula_display` fixture); inline formula segments are recognised individually. Formula boxes with no text and no LaTeX are dropped.
 - **OCR language routing is explicit.** `auto` uses the PP-OCRv5 Chinese/English/Japanese route; choose `en`, `fr`, `de`, `ko`, `ja`, `ar`, `ru`, etc. for other scans. `ocr: "always"` still prefers a good digital text layer unless OCR produces >1.2× more characters on that page. Rotated pages are rasterised at 150 DPI when building a searchable PDF.

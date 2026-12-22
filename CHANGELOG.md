@@ -4,6 +4,17 @@ All notable changes to Paperstruct are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions use
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Reproducible multi-model layout benchmark on a pinned 50-page OmniDocBench subset with shared taxonomy, class-aware mAP@0.5, per-page latency, peak RSS and GPU memory reporting.
+- CUDA benchmark path for Paperstruct and comparison adapters for Docling Layout Heron and DocLayout-YOLO DocStructBench with pinned model revisions.
+
+### Fixed
+
+- Benchmark documentation now explicitly labels CPU-only regression timings and measured CUDA latency; previously reported ~1.7-2.0 s/page was ambiguous CPU-only data.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

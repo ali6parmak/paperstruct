@@ -71,23 +71,45 @@ Current (late 2026) options evaluated:
 
 ### Measured layout performance (this repo)
 
-Environment: 28 logical cores, x86-64, ONNX Runtime 1.32 CPU, 8 intra-op
-threads, warm session.
+Environment: x86-64, 28 logical cores, NVIDIA RTX 4070 Ti SUPER 16 GB (driver
+620.85.02, CUDA 13.5), ONNX Runtime 1.32.0 (CUDA and CPU builds), PyTorch
+2.16.0+cu132, warm sessions. Layout benchmarks use the 50-page pinned
+OmniDocBench subset described in `benchmarks/layout_compare/README.md`; the
+fixture harness includes the full OCR/formula pipeline.
 
 | Measurement | Result |
 |---|---|
-| PP-DocLayoutV4 layout-only, warm, 6 pages across 2 PDFs | **1.73–1.97 s/page** (median ~1.85 s/page; inference + pre/post only, images pre-rendered) |
-| Heuristic backend, 15 fixture pages including OCR case | **79 ms/page** total pipeline |
-| PP-DocLayoutV4 pipeline, 15 fixture pages including model/OCR/formula load and multi-page cases | **1.99 s/page** aggregate, 30.0 s wall for 8 cases |
-| Peak RSS for the full benchmark process (layout + OCR + formula models loaded) | **~1.40 GB** |
+| PP-DocLayoutV4 layout-only, CUDA, 50 pages | **52.5 ms/page** median, 59.8 ms/page mean, 98.4 ms p95 (weight cache 153 MB) |
+| PP-DocLayoutV4 layout-only, CPU (8 threads), 50 pages | **1595.6 ms/page** median, 1601.5 ms/page mean, 1639.0 ms p95 |
+| GPU speedup for PP-DocLayoutV4 layout inference | **30.4×** median, **26.8×** mean |
+| Docling Layout Heron layout-only, CUDA, same 50 pages | **23.6 ms/page** median, 37.5 ms/page mean; mAP@0.5 0.561 |
+| DocLayout-YOLO DocStructBench layout-only, CUDA, same 50 pages | **30.9 ms/page** median, 41.7 ms/page mean; mAP@0.5 0.422 (7/9 classes) |
+| PP-DocLayoutV4 layout-only, CUDA, same 50 pages | mAP@0.5 **0.530** (9/9 classes) |
+| PP-DocLayoutV4 fixture pipeline, 15 fixture pages, CPU | **1.99 s/page** aggregate, 30.0 s wall for 8 cases |
+| Heuristic backend, 15 fixture pages, CPU | **79 ms/page** total pipeline |
+| Peak process RSS, fixture benchmark (layout + OCR + formula models, CPU) | **~1.40 GB** |
 
-GPU: the backend selects `CUDAExecutionProvider` automatically when
-`onnxruntime-gpu` is installed (`PAPERSTRUCT_DEVICE=auto`), and `paperstruct doctor`
-reports the active provider. Third-party V4 figures show ~14 pages/s on a V100
-vs ~4.6 s/page on an older Xeon; expect large speedups on CUDA. The GPU path is
-implemented via standard ONNX Runtime providers; this machine's dev environment
-was measured on CPU. `uv sync --extra gpu` exists for installing the GPU wheel;
-do not install both CPU and GPU wheels at once (swap, don't add).
+GPU path: `CUDAExecutionProvider` is selected automatically when
+`onnxruntime-gpu` is installed (`PAPERSTRUCT_DEVICE=auto`), and
+`paperstruct doctor` reports it. The GPU measurement used
+`onnxruntime-gpu[cudnn] 1.32.0`; in this CUDA 13 environment the pip cuDNN wheel
+needs its `libcudnn.so.9` exposed via a `libcudnn.so` symlink on
+`LD_LIBRARY_PATH` (documented in `benchmarks/layout_compare/README.md`). On a
+system CUDA/cuDNN install no workaround is needed. Do not install CPU and GPU
+ONNX Runtime wheels in the same environment (swap, don't add). Peak GPU memory
+(NVML per-process peak including runtime overhead) was 754 MB for PP-DocLayoutV4,
+592 MB for Docling Heron and 818 MB for DocLayout-YOLO.
+
+Multi-model result interpretation: on the small stratified OmniDocBench subset,
+Docling Heron has the highest overall 9-class mAP (0.561) and lowest GPU latency
+(23.6 ms median), PP-DocLayoutV4 is close (0.530 mAP, 52.5 ms median) and leads
+on text, table and footnote AP, while DocLayout-YOLO is the smallest checkpoint
+(41 MB) with competitive mAP on the seven classes its checkpoint predicts. On
+the seven shared classes all three are nearly tied (~0.541–0.545 mAP). This is
+layout detection only, not a reading-order/OCR/table-structure ranking; the
+full per-class table and caveats are in `benchmarks/layout_compare/README.md`.
+Possible OmniDocBench training overlap for some models means this is an
+indicative comparison, not a held-out generalization claim.
 
 ## AI provider design
 
@@ -231,7 +253,7 @@ required/forbidden segment types, title content, golden region recall
 LaTeX presence, Markdown assertions, latency and peak RSS. Small fixture set by
 design; it is a regression/smoke benchmark, not a claim of DocLayNet mAP.
 
-Latest measured run (CPU, 2026-12-22, `benchmarks/results/pp-doclayout-v4.json`):
+- Latest fixture run (CPU, 2026-12-22, `benchmarks/results/pp-doclayout-v4.json`):
 
 - 8/8 cases passed; 15 pages; 30.0 s wall; **1.99 s/page** aggregate; 1.40 GB peak RSS.
 - Golden region recall 1.00 (10/10 regions across 4 PDFs), text retention 1.00,
@@ -241,6 +263,14 @@ Latest measured run (CPU, 2026-12-22, `benchmarks/results/pp-doclayout-v4.json`)
   passed, 0.30 region recall, 19/23 Markdown checks, 79 ms/page — expectedly
   weaker on heading/table/formula structure, confirming why the neural default
   exists while retaining a fast offline option.
+- Multi-model layout comparison (`benchmarks/layout_compare/`): 50 pinned
+  OmniDocBench pages, 1,672 GT boxes, 9-class merged DocLayNet-style taxonomy,
+  class-aware mAP@0.5 plus per-page latency. Results: Docling Heron 0.561 mAP /
+  23.6 ms median GPU; PP-DocLayoutV4 0.530 mAP / 52.5 ms GPU / 1595.6 ms CPU;
+  DocLayout-YOLO DocStructBench 0.422 mAP (7/9 classes) / 30.9 ms GPU. Full
+  methodology, per-class AP, revisions and reproduction commands in
+  `benchmarks/layout_compare/README.md`. This is layout detection only and the
+  subset is stratified; see caveats there.
 
 ## UX and API decisions
 

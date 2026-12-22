@@ -78,6 +78,7 @@ packages = ["src/paperstruct"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-q -m 'not slow'"
 markers = [
   "slow: tests that download models or run the layout model",
