@@ -87,7 +87,7 @@ filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.ruff]
 line-length = 110
-target-version = "py312"
+target-version = "py311"
 src = ["src", "tests", "benchmarks"]
 
 [tool.ruff.lint]
@@ -98,7 +98,7 @@ ignore = ["E501", "B008", "RUF001", "RUF002", "RUF003"]
 known-first-party = ["paperstruct"]
 
 [tool.pyright]
-pythonVersion = "3.12"
+pythonVersion = "3.11"
 typeCheckingMode = "standard"
 include = ["src/paperstruct"]
 exclude = ["src/paperstruct/web"]

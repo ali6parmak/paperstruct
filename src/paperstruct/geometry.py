@@ -7,8 +7,11 @@ coordinate system. Functions never mutate their inputs.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
+from typing import TypeVar
 
 from paperstruct.schema import BBox
+
+T = TypeVar("T")
 
 
 def bbox(x0: float, y0: float, x1: float, y1: float) -> BBox:
@@ -166,7 +169,7 @@ def sort_indices_reading_order(
     return reading_order_cuts(boxes, min_gap=geometry_tolerance)
 
 
-def reading_order_indices[T](items: Sequence[T], get_box: Callable[[T], BBox]) -> list[int]:
+def reading_order_indices(items: Sequence[T], get_box: Callable[[T], BBox]) -> list[int]:
     """Convenience wrapper for arbitrary items with a box accessor."""
     return reading_order_cuts([get_box(item) for item in items])
 
