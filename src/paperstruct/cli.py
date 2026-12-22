@@ -569,6 +569,17 @@ def doctor_command(
         raise typer.Exit(code=1)
 
 
+@app.command("mcp")
+def mcp_command() -> None:
+    """Start the local stdio MCP server for AI clients (Claude, Cursor, Codex, OpenCode, ...)."""
+    from paperstruct.mcp_server import run_stdio
+
+    try:
+        run_stdio(get_settings())
+    except KeyboardInterrupt:
+        raise typer.Exit(code=130) from None
+
+
 @app.command("serve")
 def serve_command(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host (use 0.0.0.0 in containers)."),
