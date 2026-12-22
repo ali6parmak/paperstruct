@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import time
 import zipfile
 from pathlib import Path
@@ -36,6 +37,38 @@ def heuristic_body(**overrides: object) -> dict[str, object]:
     body: dict[str, object] = {"layout": "heuristic", "ocr": "never", "formulas": False}
     body.update(overrides)
     return body
+
+
+class FakeTranslationProvider:
+    provider_id = "openai"
+    display_name = "Fake Translator"
+    remote = True
+
+    def status(self) -> dict[str, object]:
+        return {
+            "provider": self.provider_id,
+            "provider_name": self.display_name,
+            "remote": True,
+            "available": True,
+            "ready": True,
+            "url": "https://example.test/v1",
+            "models": ["fake-model"],
+            "default_model": "fake-model",
+            "error": None,
+        }
+
+    def list_models(self) -> list[str]:
+        return ["fake-model"]
+
+    def resolve_model(self, requested: str | None = None) -> str:
+        return requested or "fake-model"
+
+    def chat(self, messages, model, **kwargs) -> str:  # type: ignore[no-untyped-def]
+        content = messages[-1]["content"]
+        if kwargs.get("format") == "json" and "Translate every value" in content:
+            mapping = json.loads(content.split("\n\n", 1)[-1])
+            return json.dumps({key: f"ES {value}" for key, value in mapping.items()}, ensure_ascii=False)
+        return "Translated answer"
 
 
 def wait_job(client: TestClient, job_id: str, timeout: float = 20.0) -> dict[str, object]:
@@ -409,6 +442,103 @@ def test_table_model_option_validation_and_disable(api, fixtures: Path) -> None:
     )
     assert invalid.status_code == 422
     assert invalid.json()["error"]["code"] == "validation_error"
+
+
+def test_translations_are_saved_and_available_after_restart(tmp_path: Path, fixtures: Path) -> None:
+    provider = FakeTranslationProvider()
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        cache_dir=tmp_path / "cache",
+        web_dist=tmp_path / "web",
+        page_batch_size=2,
+    )
+    with TestClient(create_app(settings, ai_provider=provider)) as client:  # type: ignore[arg-type]
+        document_id = upload(client, fixtures / "test.pdf", "test.pdf").json()["id"]
+        assert client.post(
+            f"/api/v1/documents/{document_id}/analyze", json=heuristic_body()
+        ).status_code == 200
+        response = client.post(
+            f"/api/v1/documents/{document_id}/translate",
+            json={"target_lang": "es"},
+        )
+        assert response.status_code == 200, response.text
+        translated = response.json()
+        translation_id = translated["translation_id"]
+        assert translation_id
+        assert translated["target_lang"] == "es"
+        assert translated["language_name"] == "Spanish"
+        assert translated["model"] == "fake-model"
+        assert translated["created_at"]
+        assert "ES Document Big Centered Title" in translated["markdown"]
+        assert "es document big centered title" in translated["html"].lower()
+        assert translated["document"]["pages"][0]["segments"][0]["text"].startswith("ES ")
+
+        listed = client.get(f"/api/v1/documents/{document_id}/translations")
+        assert listed.status_code == 200
+        listing = listed.json()
+        assert listing["document_id"] == document_id
+        assert listing["total"] == 1
+        assert listing["translations"][0]["id"] == translation_id
+        assert listing["translations"][0]["language_name"] == "Spanish"
+
+    with TestClient(create_app(settings, ai_provider=provider)) as restarted:  # type: ignore[arg-type]
+        listed = restarted.get(f"/api/v1/documents/{document_id}/translations")
+        assert listed.status_code == 200
+        assert listed.json()["total"] == 1
+        assert listed.json()["translations"][0]["id"] == translation_id
+
+        opened = restarted.get(
+            f"/api/v1/documents/{document_id}/translations/{translation_id}"
+        )
+        assert opened.status_code == 200
+        restored = opened.json()
+        assert restored["translation_id"] == translation_id
+        assert restored["created_at"] == translated["created_at"]
+        assert restored["markdown"] == translated["markdown"]
+        assert restored["html"] == translated["html"]
+        assert restored["document"] == translated["document"]
+
+        missing = restarted.get(
+            f"/api/v1/documents/{document_id}/translations/not-a-real-translation"
+        )
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "translation_not_found"
+
+        deleted = restarted.delete(f"/api/v1/documents/{document_id}")
+        assert deleted.status_code == 204
+        gone = restarted.get(f"/api/v1/documents/{document_id}/translations")
+        assert gone.status_code == 404
+        assert gone.json()["error"]["code"] == "document_not_found"
+
+
+def test_async_translation_job_is_saved(tmp_path: Path, fixtures: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = FakeTranslationProvider()
+    monkeypatch.setattr("paperstruct.jobs.create_ai_provider", lambda _settings: provider)
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        cache_dir=tmp_path / "cache",
+        web_dist=tmp_path / "web",
+        page_batch_size=2,
+    )
+    with TestClient(create_app(settings, ai_provider=provider)) as client:  # type: ignore[arg-type]
+        document_id = upload(client, fixtures / "test.pdf", "test.pdf").json()["id"]
+        assert client.post(
+            f"/api/v1/documents/{document_id}/analyze", json=heuristic_body()
+        ).status_code == 200
+        started = client.post(
+            f"/api/v1/documents/{document_id}/translate?async=true",
+            json={"target_lang": "fr"},
+        )
+        assert started.status_code == 202
+        job = wait_job(client, started.json()["id"])
+        assert job["status"] == "succeeded", job
+        result = job["result"]
+        assert result["translation_id"]
+        assert result["target_lang"] == "fr"
+        assert result["language_name"] == "French"
+        listed = client.get(f"/api/v1/documents/{document_id}/translations").json()
+        assert listed["total"] == 1
+        assert listed["translations"][0]["id"] == result["translation_id"]
 
 
 @pytest.mark.slow

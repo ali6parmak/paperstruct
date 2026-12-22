@@ -41,7 +41,7 @@ from paperstruct.errors import (
 )
 from paperstruct.formulas import formula_available, formula_models_cached
 from paperstruct.ingest import validate_pdf_file
-from paperstruct.jobs import JobRunner
+from paperstruct.jobs import JobRunner, persist_translation
 from paperstruct.model_store import list_models
 from paperstruct.ocr import SUPPORTED_OCR_LANGUAGES, resolve_ocr_language
 from paperstruct.pipeline import analyze_pdf
@@ -561,7 +561,34 @@ def create_app(settings: Settings | None = None, *, ai_provider: AIProvider | No
             model=resolved_model,
             pdf_path=str(source),
         )
-        return JSONResponse(result.model_dump(mode="json"))
+        saved = await run_in_threadpool(persist_translation, storage, document_id, result)
+        return JSONResponse(saved.model_dump(mode="json"))
+
+    @app.get("/api/v1/documents/{document_id}/translations", tags=["ai"])
+    async def list_translations(document_id: str) -> dict[str, Any]:
+        translations = await run_in_threadpool(storage.list_translations, document_id)
+        return {
+            "document_id": document_id,
+            "translations": [translation.model_dump(mode="json") for translation in translations],
+            "total": len(translations),
+        }
+
+    @app.get(
+        "/api/v1/documents/{document_id}/translations/{translation_id}",
+        tags=["ai"],
+    )
+    async def get_translation(document_id: str, translation_id: str) -> dict[str, Any]:
+        stored = await run_in_threadpool(storage.get_translation, document_id, translation_id)
+        return {
+            "translation_id": stored.id,
+            "created_at": stored.created_at,
+            "target_lang": stored.target_lang,
+            "language_name": stored.language_name,
+            "model": stored.model,
+            "markdown": stored.markdown,
+            "html": stored.html,
+            "document": stored.document.model_dump(mode="json"),
+        }
 
     @app.post("/api/v1/documents/{document_id}/chat", tags=["ai"])
     async def chat_endpoint(document_id: str, payload: ChatRequest = Body(...)) -> dict[str, Any]:

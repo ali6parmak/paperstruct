@@ -49,6 +49,10 @@ class JobNotFoundError(NotFoundError):
     code = "job_not_found"
 
 
+class TranslationNotFoundError(NotFoundError):
+    code = "translation_not_found"
+
+
 class NotAnalyzedError(AppError):
     code = "document_not_analyzed"
     status_code = 409

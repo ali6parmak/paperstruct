@@ -178,7 +178,7 @@ curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/translate" \
 curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/ai/review" -d '{}'
 ```
 
-Other useful endpoints: `GET /health`, `GET /info` (capabilities, ONNX providers, configured AI provider status), `GET /models`, `GET /documents`, `GET /documents/{id}/pdf`, `GET /jobs`, `POST /jobs/{id}/cancel`, `DELETE /documents/{id}`.
+Other useful endpoints: `GET /health`, `GET /info` (capabilities, ONNX providers, configured AI provider status), `GET /models`, `GET /documents`, `GET /documents/{id}/pdf`, `GET /documents/{id}/translations`, `GET /documents/{id}/translations/{translation_id}`, `GET /jobs`, `POST /jobs/{id}/cancel`, `DELETE /documents/{id}`.
 
 **Response shapes are explicit.** Analyse returns a canonical `Document` when synchronous, or `202` + a `Job` when asynchronous or above `PAPERSTRUCT_SYNC_PAGE_LIMIT`. A job always carries `status`, `progress`, `stage`, `message`, `result`, `error` and optional `artifact_url`. `GET /documents/{id}` returns the canonical document with page image URLs; every page image is also available on demand.
 
@@ -202,6 +202,7 @@ Codes include `invalid_pdf`, `file_too_large`, `too_many_pages`, `document_not_f
 - **Preview** — server-rendered HTML export in a sandboxed iframe, side by side with the PDF; opening it saves pending edits.
 - **Export** — Markdown, HTML, JSON or complete zip, optional table of contents; downloads use server-generated filenames.
 - **Options** — choose layout backend, OCR mode/language, table structure mode (`auto` fallback, `always`, or digital-grid-only), formulas; re-analyse; run OCR and download the searchable PDF; translate and preview Markdown/HTML.
+- **Translations** — completed translations are saved per document on the server. The topbar Translations library lists them with language, model and timestamp; open any saved translation to preview, copy or download translated Markdown, HTML or JSON, including after a server or browser restart.
 - **Assistant** — when the configured AI provider is ready: streaming chat grounded in segments, citations that jump to the page and highlight the region, AI review suggestions with optional text apply, and clear unavailable states showing the provider error. Hosted providers are explicitly labelled.
 
 Keyboard shortcuts: `E` edit mode · `N` draw region · `Esc` cancel/deselect · `Delete`/`Backspace` delete selected (edit mode) · `←`/`→` or `PageUp`/`PageDown` pages · `Ctrl/⌘+S` save.
@@ -358,8 +359,8 @@ Limits are also reported by `GET /api/v1/info`.
 uv sync
 uv run ruff check src tests benchmarks
 uv run pyright
-uv run pytest                       # fast unit + API tests (71)
-uv run pytest -m slow               # model, OCR and neural API integration tests (8)
+uv run pytest                       # fast unit + API tests (90)
+uv run pytest -m slow               # model, OCR and neural API integration tests (11)
 uv run python benchmarks/evaluate.py --layout pp-doclayout-v4
 
 cd frontend
@@ -377,7 +378,7 @@ Slow tests require the layout model cache (or network access on the first run). 
 - **Table structure is model-limited.** Digital tables use pdfplumber grids; with `uv sync --extra tables`, SLANet-Plus reconstructs scanned/borderless table crops into HTML with OCR. Extremely dense merged-cell, rotated or handwritten tables can still be incomplete; failures fall back to OCR text and remain editable. Without the extra, scans keep OCR text only.
 - **Formula LaTeX needs the `formula` extra.** Quality is model-limited (see `formula_display` fixture); inline formula segments are recognised individually. Formula boxes with no text and no LaTeX are dropped.
 - **OCR language routing is explicit.** `auto` uses the PP-OCRv5 Chinese/English/Japanese route; choose `en`, `fr`, `de`, `ko`, `ja`, `ar`, `ru`, etc. for other scans. `ocr: "always"` still prefers a good digital text layer unless OCR produces >1.2× more characters on that page. Rotated pages are rasterised at 150 DPI when building a searchable PDF.
-- **Translation protects structure but simplifies tables.** Headings, paragraphs, list items, captions, footnotes and table cell text are translated; formula, code, images and table markup stay intact. Link spans are cleared on translated segments because offsets change. Translated previews are in the job result and modal; they are not written back over the canonical document.
+- **Translation protects structure but simplifies tables.** Headings, paragraphs, list items, captions, footnotes and table cell text are translated; formula, code, images and table markup stay intact. Link spans are cleared on translated segments because offsets change. Completed translations are saved separately per document (SQLite) and can be reopened/exported from the workspace Translations library; they are snapshots and are not written back over the canonical document or automatically refreshed after edits/re-analysis.
 - **Chat retrieval is lexical and selective.** The assistant does not send the whole PDF to the model: it sends the top 5 retrieved segment chunks with citations (BM25-style scoring over English + CJK tokens, no embeddings). Retrieval includes page one and deduplicated page headers/footers (so dates and document symbols are visible), expands date questions, honours explicit page references and uses the previous user question on follow-ups. It is still not a substitute for a full semantic RAG stack, and the model can miss facts in unselected chunks; the assistant refuses when the model/endpoint is unavailable.
 - **Hosted AI sends retrieved document context to that provider.** Ollama is the local-first default; OpenAI/OpenRouter/OpenCode/Anthropic/custom endpoints are explicit opt-in through server environment variables. API keys stay server-side.
 - **Single worker per process.** Jobs are persistent in SQLite and recovered after restart, but there is no distributed queue. Run one API process per data directory.

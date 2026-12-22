@@ -9,6 +9,7 @@ import type {
   ReviewResult,
   ServiceInfo,
   TranslationResult,
+  TranslationSummary,
 } from './types';
 
 export class ApiError extends Error {
@@ -244,6 +245,18 @@ export async function startTranslation(
       method: 'POST',
       body: JSON.stringify({ target_lang: targetLang, model: model || null, async: background }),
     },
+  );
+}
+
+export function listTranslations(
+  id: string,
+): Promise<{ document_id: string; translations: TranslationSummary[]; total: number }> {
+  return request(`/api/v1/documents/${encodeURIComponent(id)}/translations`);
+}
+
+export function getTranslation(id: string, translationId: string): Promise<TranslationResult> {
+  return request<TranslationResult>(
+    `/api/v1/documents/${encodeURIComponent(id)}/translations/${encodeURIComponent(translationId)}`,
   );
 }
 

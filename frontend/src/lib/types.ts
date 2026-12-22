@@ -246,7 +246,18 @@ export interface ReviewResult {
   cached: boolean;
 }
 
+export interface TranslationSummary {
+  id: string;
+  document_id: string;
+  target_lang: string;
+  language_name: string;
+  model: string;
+  created_at: string;
+}
+
 export interface TranslationResult {
+  translation_id?: string | null;
+  created_at?: string | null;
   target_lang: string;
   language_name: string;
   model: string;

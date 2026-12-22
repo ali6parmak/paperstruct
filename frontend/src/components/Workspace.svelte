@@ -1,17 +1,20 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import AssistantPanel from './AssistantPanel.svelte';
   import Icon from './Icon.svelte';
   import Inspector from './Inspector.svelte';
   import OptionsPopover from './OptionsPopover.svelte';
   import PdfViewer from './PdfViewer.svelte';
   import PreviewPane from './PreviewPane.svelte';
+  import SavedTranslationsModal from './SavedTranslationsModal.svelte';
   import TranslateModal from './TranslateModal.svelte';
   import {
     ApiError,
     convertDocument,
     downloadBlob,
     getDocument,
+    getTranslation,
+    listTranslations,
     putDocument,
     startAnalysis,
     waitForJob,
@@ -25,6 +28,7 @@
     SegmentType,
     ServiceInfo,
     TranslationResult,
+    TranslationSummary,
   } from '$lib/types';
   import { ALL_SEGMENT_TYPES } from '$lib/types';
 
@@ -59,6 +63,11 @@
 
   let optionsOpen = $state(false);
   let translationResult = $state<TranslationResult | null>(null);
+  let translations = $state<TranslationSummary[]>([]);
+  let translationsOpen = $state(false);
+  let translationsLoading = $state(false);
+  let translationsError = $state('');
+  let openingTranslationId = $state<string | null>(null);
 
   let previewHtml = $state('');
   let previewLoading = $state(false);
@@ -99,6 +108,44 @@
     if (error instanceof Error) return error.message;
     return 'Something went wrong.';
   }
+
+  async function refreshTranslations(showError = false): Promise<void> {
+    if (!working.id || translationsLoading) return;
+    translationsLoading = true;
+    if (showError) translationsError = '';
+    try {
+      const result = await listTranslations(working.id);
+      translations = result.translations;
+      translationsError = '';
+    } catch (error) {
+      translationsError = errorMessage(error);
+      if (showError) notify(translationsError, 'error');
+    } finally {
+      translationsLoading = false;
+    }
+  }
+
+  function openTranslations() {
+    translationsOpen = true;
+    void refreshTranslations(true);
+  }
+
+  async function openSavedTranslation(item: TranslationSummary): Promise<void> {
+    if (openingTranslationId) return;
+    openingTranslationId = item.id;
+    try {
+      translationResult = await getTranslation(working.id, item.id);
+      translationsOpen = false;
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      openingTranslationId = null;
+    }
+  }
+
+  onMount(() => {
+    void refreshTranslations();
+  });
 
   function markDirty() {
     dirty = true;
@@ -536,6 +583,13 @@
         {/if}
       </div>
 
+      <button class="btn btn-sm translations-btn" onclick={openTranslations} title="Saved translations" aria-label="Saved translations">
+        <Icon name="languages" size={14} />
+        <span>Translations</span>
+        {#if translations.length > 0}
+          <span class="translation-count">{translations.length}</span>
+        {/if}
+      </button>
       <button class="icon-btn" class:active={panelOpen} onclick={() => (panelOpen = !panelOpen)} title={panelOpen ? 'Hide side panel' : 'Show side panel'} aria-label="Toggle side panel">
         <Icon name="panel" size={17} />
       </button>
@@ -631,8 +685,23 @@
       {notify}
       onClose={() => (optionsOpen = false)}
       onReanalyze={handleReanalyze}
-      onTranslationResult={(result) => (translationResult = result)}
+      onTranslationResult={(result) => {
+        translationResult = result;
+        void refreshTranslations();
+      }}
       onRefreshInfo={onRefreshInfo}
+    />
+  {/if}
+
+  {#if translationsOpen}
+    <SavedTranslationsModal
+      {translations}
+      loading={translationsLoading}
+      error={translationsError}
+      openingId={openingTranslationId}
+      onOpen={(item) => void openSavedTranslation(item)}
+      onRefresh={() => void refreshTranslations(true)}
+      onClose={() => (translationsOpen = false)}
     />
   {/if}
 
@@ -777,6 +846,24 @@
   }
   .back-btn {
     margin-left: 3px;
+  }
+  .translations-btn {
+    gap: 6px;
+  }
+  .translation-count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--muted);
   }
   .menu-wrap {
     position: relative;

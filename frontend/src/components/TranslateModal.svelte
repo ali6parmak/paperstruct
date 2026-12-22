@@ -54,7 +54,7 @@
       <div class="title-wrap">
         <span class="lang-icon"><Icon name="languages" size={19} /></span>
         <div>
-          <p class="kicker">Translated document · {result.model}</p>
+          <p class="kicker">{result.translation_id ? 'Saved translation' : 'Translated document'} · {result.model}</p>
           <h2 id="translate-title">{result.language_name}</h2>
         </div>
       </div>

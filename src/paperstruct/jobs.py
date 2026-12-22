@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from paperstruct.ai import translate_document
+from paperstruct.ai import TranslationResult, translate_document
 from paperstruct.config import Settings
 from paperstruct.errors import AppError
 from paperstruct.ocr import build_searchable_pdf, resolve_ocr_language, run_ocr_pdf
@@ -88,6 +88,21 @@ def _handle_ocr(ctx: JobContext) -> HandlerResult:
     return document.to_dict(), artifact
 
 
+def persist_translation(storage: Storage, document_id: str, result: TranslationResult) -> TranslationResult:
+    summary = storage.save_translation(
+        document_id,
+        target_lang=result.target_lang,
+        language_name=result.language_name,
+        model=result.model,
+        markdown=result.markdown,
+        html=result.html,
+        document=result.document,
+    )
+    return result.model_copy(
+        update={"translation_id": summary.id, "created_at": summary.created_at}
+    )
+
+
 def _handle_translate(ctx: JobContext) -> HandlerResult:
     document_id = ctx.job.document_id
     if not document_id:
@@ -105,7 +120,8 @@ def _handle_translate(ctx: JobContext) -> HandlerResult:
         pdf_path=str(source),
         progress=ctx.progress,
     )
-    return result.model_dump(mode="json"), None
+    saved = persist_translation(ctx.storage, document_id, result)
+    return saved.model_dump(mode="json"), None
 
 
 DEFAULT_HANDLERS: dict[str, Handler] = {

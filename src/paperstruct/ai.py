@@ -562,6 +562,8 @@ class TranslationResult(BaseModel):
     markdown: str
     html: str
     document: Document
+    translation_id: str | None = None
+    created_at: str | None = None
 
 
 _TRANSLATABLE_TYPES = {

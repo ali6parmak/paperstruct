@@ -15,7 +15,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from paperstruct.config import Settings
-from paperstruct.errors import DocumentNotFoundError, JobNotFoundError, NotAnalyzedError
+from paperstruct.errors import (
+    DocumentNotFoundError,
+    JobNotFoundError,
+    NotAnalyzedError,
+    TranslationNotFoundError,
+)
 from paperstruct.schema import Document, utc_now
 
 logger = logging.getLogger(__name__)
@@ -41,6 +46,21 @@ class DocumentRecord(BaseModel):
     updated_at: str
     analyzed_at: str | None = None
     analysis_options: dict[str, Any] | None = None
+
+
+class TranslationSummary(BaseModel):
+    id: str
+    document_id: str
+    target_lang: str
+    language_name: str
+    model: str
+    created_at: str
+
+
+class StoredTranslation(TranslationSummary):
+    markdown: str
+    html: str
+    document: Document
 
 
 class Job(BaseModel):
@@ -140,6 +160,19 @@ class Storage:
                     value TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS translations (
+                    id TEXT PRIMARY KEY,
+                    document_id TEXT NOT NULL,
+                    target_lang TEXT NOT NULL,
+                    language_name TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    markdown TEXT NOT NULL,
+                    html TEXT NOT NULL,
+                    document_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_translations_document
+                    ON translations(document_id, created_at DESC);
                 """
             )
 
@@ -295,6 +328,7 @@ class Storage:
         with self._connect() as connection:
             jobs = connection.execute("SELECT id FROM jobs WHERE document_id = ?", (document_id,)).fetchall()
             connection.execute("DELETE FROM jobs WHERE document_id = ?", (document_id,))
+            connection.execute("DELETE FROM translations WHERE document_id = ?", (document_id,))
             connection.execute("DELETE FROM documents WHERE id = ?", (document_id,))
         shutil.rmtree(self.settings.documents_dir / record.id, ignore_errors=True)
         for job in jobs:
@@ -488,6 +522,96 @@ class Storage:
                 "SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at, rowid"
             ).fetchall()
         return [row["id"] for row in rows]
+
+    # --------------------------------------------------------------- translations
+
+    def save_translation(
+        self,
+        document_id: str,
+        *,
+        target_lang: str,
+        language_name: str,
+        model: str,
+        markdown: str,
+        html: str,
+        document: Document,
+    ) -> TranslationSummary:
+        self.get_document_record(document_id)
+        translation_id = uuid.uuid4().hex
+        now = _now()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO translations (
+                    id, document_id, target_lang, language_name, model,
+                    markdown, html, document_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    translation_id,
+                    document_id,
+                    target_lang,
+                    language_name,
+                    model,
+                    markdown,
+                    html,
+                    document.model_dump_json(),
+                    now,
+                ),
+            )
+        return TranslationSummary(
+            id=translation_id,
+            document_id=document_id,
+            target_lang=target_lang,
+            language_name=language_name,
+            model=model,
+            created_at=now,
+        )
+
+    def list_translations(self, document_id: str) -> list[TranslationSummary]:
+        self.get_document_record(document_id)
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, document_id, target_lang, language_name, model, created_at
+                FROM translations
+                WHERE document_id = ?
+                ORDER BY created_at DESC, rowid DESC
+                """,
+                (document_id,),
+            ).fetchall()
+        return [
+            TranslationSummary(
+                id=row["id"],
+                document_id=row["document_id"],
+                target_lang=row["target_lang"],
+                language_name=row["language_name"],
+                model=row["model"],
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]
+
+    def get_translation(self, document_id: str, translation_id: str) -> StoredTranslation:
+        self.get_document_record(document_id)
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM translations WHERE id = ? AND document_id = ?",
+                (translation_id, document_id),
+            ).fetchone()
+        if row is None:
+            raise TranslationNotFoundError(f"Translation {translation_id!r} was not found.")
+        return StoredTranslation(
+            id=row["id"],
+            document_id=row["document_id"],
+            target_lang=row["target_lang"],
+            language_name=row["language_name"],
+            model=row["model"],
+            created_at=row["created_at"],
+            markdown=row["markdown"],
+            html=row["html"],
+            document=Document.model_validate_json(row["document_json"]),
+        )
 
     # ----------------------------------------------------------------------- cache
 
