@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.9.18"
+
+jobs:
+  checks:
+    name: Python ${{ matrix.python }} · lint, types, fast tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install optional model dependencies
+        run: uv sync --frozen --extra formula --extra tables --python ${{ matrix.python }}
+      - name: Lint
+        if: matrix.python == '3.12'
+        run: uv run --python ${{ matrix.python }} ruff check src tests benchmarks
+      - name: Type check
+        if: matrix.python == '3.12'
+        run: uv run --python ${{ matrix.python }} pyright
+      - name: Fast tests
+        run: uv run --python ${{ matrix.python }} pytest
+
+  slow-tests:
+    name: Slow model, OCR and API integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install with optional model dependencies
+        run: uv sync --frozen --extra formula --extra tables
+      - name: Cache downloaded models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/paperstruct
+          key: paperstruct-models-${{ runner.os }}-${{ hashFiles('src/paperstruct/model_store.py', 'src/paperstruct/formulas.py', 'src/paperstruct/table_models.py') }}
+      - name: Slow tests
+        run: uv run pytest -m slow
+
+  frontend:
+    name: Frontend check and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: Type and Svelte check
+        working-directory: frontend
+        run: npm run check
+      - name: Build UI
+        working-directory: frontend
+        run: npm run build
+      - name: Verify committed web bundle is up to date
+        run: git diff --exit-code -- src/paperstruct/web/dist
+
+  package:
+    name: Build wheel/sdist and verify fresh install
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build distributions
+        run: uv build
+      - name: Check distributions
+        run: uvx --from twine twine check dist/*
+      - name: Install wheel in a clean environment
+        run: |
+          uv venv /tmp/paperstruct-wheel
+          uv pip install --python /tmp/paperstruct-wheel/bin/python dist/*.whl
+          /tmp/paperstruct-wheel/bin/paperstruct version
+          /tmp/paperstruct-wheel/bin/paperstruct doctor --json > /tmp/doctor.json
+          /tmp/paperstruct-wheel/bin/python - <<'PY'
+          import json, pathlib
+          report = json.loads(pathlib.Path("/tmp/doctor.json").read_text())
+          assert report["ok"], report
+          ui = next(c for c in report["checks"] if c["name"] == "web ui")
+          assert ui["ok"], ui
+          print("fresh wheel OK:", report["version"], ui["detail"])
+          PY
+
+  docker:
+    name: Docker image smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build CPU image
+        run: docker build -t paperstruct:ci .
+      - name: Smoke test API and bundled UI
+        run: |
+          docker run -d --rm --name paperstruct-ci -p 18000:8000 paperstruct:ci
+          trap 'docker logs paperstruct-ci || true; docker rm -f paperstruct-ci || true' EXIT
+          for attempt in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:18000/api/v1/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18000/api/v1/health
+          curl -fsS http://127.0.0.1:18000/api/v1/info | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["capabilities"]["ui"], d'
+          curl -fsS http://127.0.0.1:18000/ | grep -q 'Paperstruct'
