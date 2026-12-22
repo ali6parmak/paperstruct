@@ -1,0 +1,213 @@
+# Paperstruct — technical decisions
+
+Date: 2026-12-22. Scope: layout, reading order, OCR, tables, formulas, conversion,
+AI integration, API, and UI. Numbers marked **measured** come from this
+repository's `benchmarks/evaluate.py` and fixtures on the development machine
+(28 logical cores, NVIDIA RTX 4070 Ti SUPER present but CPU ONNX Runtime build);
+third-party numbers are labelled as such and were not trusted blindly.
+
+## Summary
+
+| Area | Decision | Why |
+|---|---|---|
+| License | Apache-2.0 | Permissive, compatible with the chosen runtime stack and models. |
+| Package manager | `uv` + `pyproject.toml` only | One dependency source, reproducible lock, fast Python 3.12 environment. |
+| Layout | **PP-DocLayoutV4 ONNX** (`omnidoc/PP-DocLayoutV4`, 153 MB) via ONNX Runtime | 25 layout classes, 4-point boxes, **model-native reading order**, permissive code. No Detectron2/PyTorch dependency. |
+| Offline fallback | Built-in `heuristic` backend sharing the same postprocessing | Works without downloads for digital PDFs; makes tests fast; not a second hidden pipeline. |
+| Word extraction | `pdfplumber` (MIT) with real word boxes/styles and `x_tolerance=1.5`, plus `pypdf` (BSD) for outline/links/metadata | Avoids PyMuPDF's AGPL license; real per-word coordinates instead of approximated grids. |
+| Rasterisation | `pypdfium2` (Apache-2.0/BSD-3) | Fast PDFium rendering with no AGPL dependency; used for layout input, OCR, formulas and image crops. |
+| OCR | **RapidOCR 3.10** (PP-OCRv5 ONNX routing) | Pure ONNX, CPU/GPU, Chinese/English/Japanese in one default route; explicit ISO→PP-OCR mapping avoids the old Tesseract-code mismatch. Searchable PDF via invisible text overlay. |
+| Tables | `pdfplumber.find_tables()` (digital grids) + clean HTML generation | Zero extra model for digital PDFs; reliable on ruled tables. Scanned tables fall back to OCR text. |
+| Formulas | Optional extra: **RapidLaTeXOCR** ONNX (171 MB cached, checksum pinned) | Keeps the default install small; LaTeX works on formula regions when enabled. |
+| Translation & assistant | Direct HTTP to Ollama (`/api/chat`, streaming) using `httpx`; no SDK dependency | Local-first, optional, degrades cleanly with a clear 503 when Ollama is not running. |
+| Retrieval | In-process lexical BM25-style scoring over structured segment chunks | No vector DB or embedding model required; deterministic and fast; citations map to page + segment ids. |
+| Persistence | SQLite (stdlib `sqlite3`, WAL) + filesystem per-document directories | Pipeline supports documents with zero shared mutable request state; in-process worker thread with persistent job queue. |
+| API | FastAPI `/api/v1`, canonical JSON schema `1.0`, job resources, SSE chat stream | One predictable shape, explicit error envelope, progress for long work. |
+| Frontend | Svelte 5 + Vite + TypeScript + `pdfjs-dist` | Small dependency footprint, direct canvas overlay, real editing, custom polish without a UI kit. |
+
+## Layout model research
+
+Current (late 2026) options evaluated:
+
+- **PP-DocLayoutV4 ONNX** (`omnidoc/PP-DocLayoutV4`, ONNX export of Paddle's official V4 inference graph):
+  25 classes, four-point boxes, relation/successor logits for reading order.
+  Third-party OmniDocStructBench (Nov 2026) reports 85.0% translation-ready pages
+  on OmniDocBench and 82.1% on DocLayNet, with 90.4% pages fully in reading order;
+  PP-DocLayoutV2 (MinerU) is strongest on translation-ready (86.6% OmniDoc) but
+  the ONNX path for V4 is a single self-contained 153 MB file with ordering built in.
+  Chosen as default.
+- **Docling Heron / Heron-101** (RT-DETR v2, Apache-2.0, 171/307 MB):
+  strong DocLayNet mAP (third-party 68.9 mAP) and clean ONNX export, but no
+  reading-order output and weaker OmniDocBench translation-ready score (66.9%).
+  Would require a separate PyTorch stack for the better Heron-101 checkpoint.
+  Kept as an alternative, not shipped as a second default.
+- **DocLayout-YOLO**: compact and fast, popular, but lower third-party
+  translation-ready score (73–75%) and no reading order; not needed.
+- **Surya layout**: strong DocLayNet score, 0.16.7 needs a heavier runtime and
+  has lower OmniDocBench translation readiness; not chosen.
+- **MinerU / PP-DocLayoutV2**: excellent accuracy, but the surrounding MinerU
+  installation is large and tightly coupled; the ONNX V2/V4 port gives most of
+  the benefit without its dependency tree.
+- **LayoutLMv3 / VGT (old project)**: needs Detectron2, heavy weights, slow CPU,
+  file-based inference loop; explicitly rejected.
+
+### PP-DocLayoutV4 integration notes
+
+- The shipped ONNX graph is **batch-1** despite dynamic-looking input shapes
+  (internal reshapes are fixed to batch 1); the backend feeds one page at a time
+  and pipelines rendering/OCR in small batches. This was found by testing, not
+  assumed from the export metadata.
+- Input is 800×800 RGB (`/255`, NCHW); page render DPI is 150 for layout, 200
+  when OCR/formulas are active. Coordinates are mapped back to PDF points.
+- Reading-order decoding (relation + successor logits, cycle removal, NMS,
+  page-sized image drop) is adapted from `omnidocai/PP-DocLayoutV4-ONNX`
+  (Apache-2.0), with attribution in `NOTICE`.
+- A small post-pass repairs obvious vertical order inversions (same-column
+  stacked blocks). The model's reading-order logits are not deterministic enough
+  on near-ties for heading-like stacks; the post-pass fixed a real observed
+  inversion on `toc-test.pdf`.
+- Model weights are downloaded lazily to `~/.cache/paperstruct/models` (or
+  `PAPERSTRUCT_CACHE_DIR`), SHA-256 verified, never committed.
+
+### Measured layout performance (this repo)
+
+Environment: 28 logical cores, x86-64, ONNX Runtime 1.32 CPU, 8 intra-op
+threads, warm session.
+
+| Measurement | Result |
+|---|---|
+| PP-DocLayoutV4 layout-only, warm, 6 pages across 2 PDFs | **1.73–1.97 s/page** (median ~1.85 s/page, 150 DPI render included? no — inference+pre/post only) |
+| Heuristic backend, 15 fixture pages including OCR case | **79 ms/page** total pipeline |
+| PP-DocLayoutV4 pipeline, 15 fixture pages including model/OCR/formula load and multi-page cases | **2.69 s/page** aggregate, 40.6 s wall for 8 cases |
+| Peak RSS for the full benchmark process (layout + OCR + formula models loaded) | **~1.34 GB** |
+
+GPU: the backend selects `CUDAExecutionProvider` automatically when
+`onnxruntime-gpu` is installed (`PAPERSTRUCT_DEVICE=auto`), and `paperstruct doctor`
+reports the active provider. Third-party V4 figures show ~14 pages/s on a V100
+vs ~4.6 s/page on an older Xeon; expect large speedups on CUDA. The GPU path is
+implemented via standard ONNX Runtime providers; this machine's dev environment
+was measured on CPU. `uv sync --extra gpu` exists for installing the GPU wheel;
+do not install both CPU and GPU wheels at once (swap, don't add).
+
+## OCR research and decision
+
+- **RapidOCR 3.10** (PP-OCRv5 ONNX): pip-installable, CPU by default, bundled
+  default models, explicit `lang_type` routing. Chosen.
+- Tesseract/ocrmypdf: requires system Tesseract + language packs; language code
+  handling was the source of the old project's bug. Rejected as the default,
+  though Tesseract can be added externally if needed.
+- PaddleOCR / Surya OCR / EasyOCR: heavier dependency stacks (PaddlePaddle or
+  PyTorch) for no clear quality gain on the target fixtures.
+
+Language handling: ISO codes and aliases map explicitly to PP-OCR routes
+(`fr/de/es/... -> latin`, `ko -> korean`, `ja -> japan`, `ru -> cyrillic`,
+`zh-TW -> chinese_cht` with PP-OCRv4, `auto -> ch` PP-OCRv5). Unsupported codes
+fail with a 400-style validation error instead of silently sending the wrong
+code. Tested on English and French scan fixtures; Korean/Chinese fixtures are
+in the suite for model/non-OCR checks and can be OCR'd with explicit language.
+
+Searchable PDFs are produced by merging an invisible text layer (ReportLab,
+render mode 3) onto the original pages, preserving vector content; rotated pages
+are rasterised and rebuilt in visual orientation. Hidden text uses CID fonts for
+CJK and Helvetica for Latin.
+
+## Tables and formulas
+
+- Digital tables: `pdfplumber` grid detection, cleaned (empty border rows/cols
+  dropped, first row as `<thead>`), HTML-escaped, sanitised again at conversion
+  time. False-positive tables from aligned text are rejected by requiring at
+  least two rows with ≥2 populated cells. `table.pdf` round-trips the cell grid
+  exactly; `test.pdf` produces no false table.
+- Scanned/complex tables: no heavy table model in v1; OCR text is preserved and
+  tables can be edited in the UI. This is a documented limit, not a hidden
+  fallback.
+- Formulas: optional `[formula]` extra. Why optional: RapidLaTeXOCR pulls ~171 MB
+  of ONNX models plus tokenizers/OpenCV; default install stays lighter. It is
+  lazy-loaded, cached in the user cache, checksum verified, and recognition
+  failure never fails the document (the formula region keeps its text).
+  `formula.pdf` produces a LaTeX string with the extra installed. Note the
+  package pins `tokenizers<1` because tokenizers 1.0 removed the `.decode` API
+  it calls.
+- Model weights/licenses: RapidLaTeXOCR is Apache-2.0; PP-OCR models are
+  Apache-2.0. PP-DocLayoutV4's ONNX model is redistributed by OmniDoc and
+  subject to the PaddlePaddle model terms; its code/export wrapper is
+  Apache-2.0. See `NOTICE`.
+
+## PDF stack licensing
+
+The old service used PyMuPDF, which is AGPL-3.0/commercial. Paperstruct keeps
+the core install permissive: `pdfplumber` + `pdfminer.six` (MIT), `pypdf` (BSD),
+`pypdfium2` (Apache-2.0/BSD-3), `reportlab` (BSD). The optional formula package
+brings `opencv-python` as a transitive dependency, not into the core install.
+
+## Conversion design
+
+- Canonical schema (`src/paperstruct/schema.py`): coordinates in PDF points,
+  top-left visual origin, clearly documented; segments carry type, bbox, text,
+  table HTML, formula LaTeX, reading order, confidence, source/raw label, text
+  source (`pdf`/`ocr`), optional heading level and link spans.
+- Word-to-segment assignment happens once in `postprocess.build_page`; orphan
+  words become text blocks so no source text is silently dropped. Model-native
+  order is used when present; the heuristic backend uses recursive XY-cut.
+- Reading order and text extraction are pure functions; converters consume a
+  stored `Document` without re-analysing. API `PUT /documents/{id}` accepts an
+  edited canonical document; UI edits flow through it.
+- Markdown/HTML: headings with hierarchy, lists, clean paragraphs (line-wrap
+  joining, CJK spacing, dehyphenation), tables as sanitised HTML, formulas as
+  `$$...$$`/HTML, external/internal links as anchors, captions/figures with
+  `_pictures/` crops, optional generated TOC or PDF outline TOC, optional page
+  furniture. ZIP bundles `.md`, `.html`, `.json` and images deterministically.
+- All conversion HTML is escaped; table HTML passes an allowlist sanitiser;
+  URLs are restricted to http/https/mailto/tel/anchors.
+
+## Evaluation harness
+
+`benchmarks/evaluate.py` + `benchmarks/golden/cases.json` check real fixtures:
+required/forbidden segment types, title content, golden region recall
+(type + IoU ≥ 0.5 + text substring), in-order term search, text retention
+(alphanumeric character ratio vs the PDF text layer), table cell F1, formula
+LaTeX presence, Markdown assertions, latency and peak RSS. Small fixture set by
+design; it is a regression/smoke benchmark, not a claim of DocLayNet mAP.
+
+Latest measured run (CPU, 2026-12-22, `benchmarks/results/pp-doclayout-v4.json`):
+
+- 8/8 cases passed; 15 pages; 40.6 s wall; **2.69 s/page** aggregate; 1.34 GB peak RSS.
+- Golden region recall 1.00 (10/10 regions across 4 PDFs), text retention 1.00,
+  reading-order term accuracy 1.00, Markdown checks 24/24, table cell F1 1.00,
+  formula LaTeX present, OCR case passed.
+- Heuristic fallback (`benchmarks/results/heuristic.json`): 3/8 golden cases
+  passed, 0.30 region recall, 19/23 Markdown checks, 79 ms/page — expectedly
+  weaker on heading/table/formula structure, confirming why the neural default
+  exists while retaining a fast offline option.
+
+## UX and API decisions
+
+- API always returns one canonical Document shape; analyze is synchronous for
+  small documents and returns a persistent 202 Job for explicit async requests
+  or documents above the configured sync page limit (default 12). Jobs expose
+  status, progress, stage, result, and optional artifact; the UI polls.
+- All long work runs through one SQLite-backed in-process worker (no Redis
+  requirement); one connection per operation, WAL, lazy thread-safe model
+  registry, per-request temp directories cleaned in `finally`.
+- Errors are `{error:{code,message,detail}, request_id}` with request ids echoed
+  in `X-Request-ID`; 4xx for bad/encrypted/oversized PDFs, 503 with actionable
+  messages when Ollama or a model is unavailable.
+- UI: Svelte SPA, PDF.js canvas + SVG/HTML overlay, edit mode (move/resize/draw/
+  delete/relabel/reading order), list/text inspector, live HTML preview,
+  export menu, options popover, library, OCR/translation controls, streaming
+  document chat with clickable citations and an opt-in AI review. One origin
+  serves API + built UI; no Gradio.
+- AI is optional and local-first: Ollama auto-detected; when absent, UI clearly
+  disables chat/translation and says why. AI review caches suggestions keyed by
+  document content + model; the deterministic document stays canonical.
+
+## Rejected alternatives / deliberate limits
+
+- No Detectron2, no Hydra, no global model at import, no fixed per-request
+  filesystem paths, no dual unrelated `fast` pipelines, no Uwazi endpoints.
+- No vector database/embeddings in v1; lexical retrieval over structured
+  segments suffices and keeps install small. Easy to swap later behind the same
+  `answer_question`/retrieval functions.
+- No scanned-table structure model; digital tables + OCR text only in v1.
+- PP-DocLayoutV4 graph runs batch 1; do not re-enable `page_batch_size` as model
+  batching without re-validating the ONNX graph.

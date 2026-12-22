@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "description": "Hand-curated golden checks for the small Paperstruct regression fixtures. Regions are generous page-point boxes derived from the PDF text layer; they check layout type/location recall, not full-document mAP.",
+  "cases": [
+    {
+      "id": "test_letter",
+      "pdf": "tests/fixtures/test.pdf",
+      "analysis": {"ocr": "never", "formulas": false},
+      "required_types": ["title", "text", "section_header", "list_item"],
+      "forbidden_types": ["table"],
+      "title_contains": "Document Big Centered Title",
+      "order_terms": ["Document Big Centered Title", "Some text.", "List Title", "FORMULA", "TEXT"],
+      "regions": [
+        {"page": 1, "type": "title", "bbox": [183.08, 75.69, 428.92, 94.69], "text_contains": "Document Big Centered Title"},
+        {"page": 1, "type": "text", "bbox": [72.0, 152.25, 535.46, 246.37], "text_contains": "Some text."},
+        {"page": 1, "type": "section_header", "bbox": [72.0, 291.41, 114.98, 301.91], "text_contains": "List Title"}
+      ],
+      "markdown_must_contain": [
+        "# Document Big Centered Title",
+        "## List Title",
+        "- FORMULA",
+        "- FOOTNOTE",
+        "Some text. Lorem Ipsum"
+      ],
+      "markdown_must_not_contain": ["●"]
+    },
+    {
+      "id": "table_grid",
+      "pdf": "tests/fixtures/table.pdf",
+      "analysis": {"ocr": "never", "formulas": false},
+      "required_types": ["table"],
+      "forbidden_types": ["text", "list_item"],
+      "order_terms": ["Column 1", "Column 2", "Data 2A", "Data 2B"],
+      "regions": [
+        {"page": 1, "type": "table", "bbox": [72.17, 72.0, 523.5, 207.0], "text_contains": "Column 1"}
+      ],
+      "expected_tables": [
+        [
+          ["Column 1", "Column 2"],
+          ["Data 1A", "Data 1B"],
+          ["Data 2A", "Data 2B"]
+        ]
+      ],
+      "markdown_must_contain": ["<table>", "<th>Column 1</th>", "<td>Data 2B</td>"],
+      "markdown_must_not_contain": ["<script"]
+    },
+    {
+      "id": "toc_headings",
+      "pdf": "tests/fixtures/toc-test.pdf",
+      "analysis": {"ocr": "never", "formulas": false},
+      "required_types": ["section_header", "text"],
+      "order_terms": [
+        "TEST",
+        "Subtitle and more things",
+        "A. TITLE LONGER",
+        "B. TITLE LONGER",
+        "C. TITLE LONGER"
+      ],
+      "regions": [
+        {"page": 2, "type": "section_header", "bbox": [86.8, 146.9, 226.4, 163.8], "text_contains": "A. TITLE LONGER"},
+        {"page": 2, "type": "section_header", "bbox": [87.8, 560.5, 220.3, 577.1], "text_contains": "B. TITLE LONGER"},
+        {"page": 3, "type": "section_header", "bbox": [105.5, 159.8, 239.0, 176.0], "text_contains": "C. TITLE LONGER"}
+      ],
+      "markdown_must_contain": ["A. TITLE LONGER", "B. TITLE LONGER", "C. TITLE LONGER"]
+    },
+    {
+      "id": "regular_spanish",
+      "pdf": "tests/fixtures/regular.pdf",
+      "analysis": {"ocr": "never", "formulas": false},
+      "required_types": ["title", "section_header", "text"],
+      "forbidden_types": ["table"],
+      "title_contains": "RESOLUCIÓN DE LA CORTE INTERAMERICANA",
+      "order_terms": [
+        "RESOLUCIÓN DE LA CORTE INTERAMERICANA",
+        "MEDIDAS PROVISIONALES",
+        "VISTOS:",
+        "CONSIDERANDO:",
+        "POR TANTO:",
+        "RESUELVE:",
+        "1. Convocar"
+      ],
+      "regions": [
+        {"page": 1, "type": "title", "bbox": [154.8, 105.5, 439.9, 142.9], "text_contains": "RESOLUCIÓN"},
+        {"page": 1, "type": "section_header", "bbox": [84.9, 294.1, 134.6, 307.1], "text_contains": "VISTOS:"},
+        {"page": 1, "type": "section_header", "bbox": [84.9, 484.2, 183.2, 496.4], "text_contains": "CONSIDERANDO:"}
+      ],
+      "markdown_must_contain": ["# RESOLUCIÓN", "## VISTOS:", "## CONSIDERANDO:", "RESUELVE:"],
+      "markdown_must_not_contain": ["��"]
+    },
+    {
+      "id": "formula_display",
+      "pdf": "tests/fixtures/formula.pdf",
+      "analysis": {"ocr": "never", "formulas": true},
+      "required_types": ["formula", "text"],
+      "order_terms": ["Pose Space Prior", "where µ is the mean vector"],
+      "requires_latex": true,
+      "markdown_must_contain": ["Pose Space Prior", "where µ is the mean vector"],
+      "markdown_must_contain_if_latex": ["$$"]
+    },
+    {
+      "id": "empty_pages",
+      "pdf": "tests/fixtures/some_empty_pages.pdf",
+      "analysis": {"ocr": "never", "formulas": false},
+      "required_types": ["text"],
+      "nonempty_pages": [2, 4],
+      "order_terms": ["First page", "Third page"],
+      "markdown_must_contain": ["First page", "Third page"]
+    },
+    {
+      "id": "blank_page",
+      "pdf": "tests/fixtures/blank.pdf",
+      "analysis": {"ocr": "never", "formulas": false},
+      "required_types": [],
+      "max_segments": 0
+    },
+    {
+      "id": "ocr_scanned_english",
+      "pdf": "tests/fixtures/ocr-sample-english.pdf",
+      "analysis": {"ocr": "auto", "ocr_lang": "en", "formulas": false},
+      "requires_ocr": true,
+      "required_types": ["section_header"],
+      "order_terms": ["Test text OCR"],
+      "markdown_must_contain": ["Test text OCR"]
+    }
+  ]
+}

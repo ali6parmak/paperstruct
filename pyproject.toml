@@ -44,7 +44,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Optional LaTeX recognition for formula segments. Requires Python < 3.13.
-formula = ["rapid-latex-ocr>=0.0.9"]
+formula = ["rapid-latex-ocr>=0.0.9", "tokenizers>=0.20,<1"]
 # Optional GPU inference. Install this instead of `onnxruntime`:
 #   uv pip uninstall onnxruntime && uv pip install onnxruntime-gpu
 gpu = ["onnxruntime-gpu>=1.20,<2"]
@@ -72,7 +72,7 @@ packages = ["src/paperstruct"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not slow'"
 markers = [
   "slow: tests that download models or run the layout model",
   "integration: end-to-end tests on real PDF fixtures",
