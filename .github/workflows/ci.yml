@@ -134,5 +134,5 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:18000/api/v1/health
-          curl -fsS http://127.0.0.1:18000/api/v1/info | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["capabilities"]["ui"], d'
+          curl -fsS http://127.0.0.1:18000/api/v1/info | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ui_available"], d'
           curl -fsS http://127.0.0.1:18000/ | grep -q 'Paperstruct'
