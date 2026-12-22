@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+htmlcov/
+.coverage
+.coverage.*
+dist/
+build/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Local runtime data (never commit models, caches, PDFs uploaded at runtime)
+.paperstruct/
+data/
+cache/
+models/
+*.sqlite3
+*.sqlite3-*
+*.db
+.env
+.env.*
+!.env.example
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Test artifacts
+tests/output/
+benchmarks/output/
+/out/
+screenshots/*.tmp

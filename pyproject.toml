@@ -1,0 +1,105 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "paperstruct"
+version = "0.1.0"
+description = "Turn any PDF into structured, readable content."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11,<3.13"
+authors = [{ name = "Ali Altiparmak" }]
+keywords = ["pdf", "document-ai", "layout-analysis", "ocr", "markdown", "rag"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Text Processing :: Markup",
+]
+dependencies = [
+  "fastapi>=0.135,<1",
+  "huggingface-hub>=0.34,<3",
+  "httpx>=0.28,<1",
+  "numpy>=1.26,<3",
+  "onnxruntime>=1.20,<2",
+  "pdfplumber>=0.11.8,<1",
+  "pillow>=11,<14",
+  "platformdirs>=4.3,<5",
+  "pydantic>=2.11,<3",
+  "pydantic-settings>=2.10,<3",
+  "pypdf>=5.6,<8",
+  "pypdfium2>=5.0,<6",
+  "python-multipart>=0.0.20,<1",
+  "rapidocr>=3.4,<4",
+  "reportlab>=4.4,<6",
+  "rich>=14,<16",
+  "typer>=0.16,<1",
+  "uvicorn[standard]>=0.35,<1",
+]
+
+[project.optional-dependencies]
+# Optional LaTeX recognition for formula segments. Requires Python < 3.13.
+formula = ["rapid-latex-ocr>=0.0.9"]
+# Optional GPU inference. Install this instead of `onnxruntime`:
+#   uv pip uninstall onnxruntime && uv pip install onnxruntime-gpu
+gpu = ["onnxruntime-gpu>=1.20,<2"]
+
+[project.scripts]
+paperstruct = "paperstruct.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/ali6parmak/paperstruct"
+Repository = "https://github.com/ali6parmak/paperstruct"
+Issues = "https://github.com/ali6parmak/paperstruct/issues"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.4,<10",
+  "pyright>=1.1.400,<2",
+  "ruff>=0.12,<1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/paperstruct"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/paperstruct/web/dist" = "paperstruct/web/dist"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+  "slow: tests that download models or run the layout model",
+  "integration: end-to-end tests on real PDF fixtures",
+]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests", "benchmarks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["E501", "B008", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["paperstruct"]
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+include = ["src/paperstruct"]
+exclude = ["src/paperstruct/web"]
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+reportUnknownVariableType = false
+reportUnknownArgumentType = false
+reportUnknownParameterType = false
+reportMissingParameterType = false
+reportUnnecessaryIsInstance = false
