@@ -321,7 +321,9 @@ Notes: the fixture set is deliberately small and hand-annotated as a regression 
 
 ## Configuration
 
-Environment variables use the `PAPERSTRUCT_` prefix (or a local `.env`):
+Environment variables use the `PAPERSTRUCT_` prefix (or a local `.env`). Copy
+[`.env.example`](.env.example) to `.env` in the directory where you run
+`uv run paperstruct ...`, and uncomment the settings you need:
 
 | Variable | Default | Notes |
 |---|---|---|
