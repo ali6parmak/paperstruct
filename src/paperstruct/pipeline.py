@@ -151,6 +151,7 @@ def _run_pipeline(
                             options.ocr_lang,
                             min_confidence=0.45,
                             threads=settings.onnx_threads or 4,
+                            model_root_dir=settings.model_dir / "rapidocr",
                         )
                         ocr_words = ocr_words_from_result(
                             ocr_result,

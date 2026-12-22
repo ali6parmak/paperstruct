@@ -157,13 +157,25 @@ _ENGINES: dict[str, _EngineSlot] = {}
 _ENGINES_LOCK = threading.Lock()
 
 
-def build_ocr_params(rec_route: str, *, use_v4: bool, threads: int) -> dict[str, Any]:
+def default_ocr_model_dir() -> Path:
+    from paperstruct.config import get_settings
+
+    return get_settings().model_dir / "rapidocr"
+
+
+def build_ocr_params(
+    rec_route: str,
+    *,
+    use_v4: bool,
+    threads: int,
+    model_root_dir: str | Path | None = None,
+) -> dict[str, Any]:
     from rapidocr import EngineType, ModelType, OCRVersion
 
     version = OCRVersion.PPOCRV4 if use_v4 else OCRVersion.PPOCRV5
     det_lang = "multi"
     cls_lang = "multi" if not use_v4 else "ch"
-    return {
+    params: dict[str, Any] = {
         "Global.log_level": "error",
         "Global.text_score": 0.45,
         "Det.engine_type": EngineType.ONNXRUNTIME,
@@ -181,10 +193,20 @@ def build_ocr_params(rec_route: str, *, use_v4: bool, threads: int) -> dict[str,
         "EngineConfig.onnxruntime.intra_op_num_threads": threads,
         "EngineConfig.onnxruntime.inter_op_num_threads": 1,
     }
+    if model_root_dir is not None:
+        params["Global.model_root_dir"] = str(model_root_dir)
+    return params
 
 
-def _get_engine(rec_route: str, *, use_v4: bool, threads: int = 4) -> _EngineSlot:
-    key = f"{rec_route}:{'v4' if use_v4 else 'v5'}:{threads}"
+def _get_engine(
+    rec_route: str,
+    *,
+    use_v4: bool,
+    threads: int = 4,
+    model_root_dir: str | Path | None = None,
+) -> _EngineSlot:
+    root = Path(model_root_dir) if model_root_dir is not None else default_ocr_model_dir()
+    key = f"{rec_route}:{'v4' if use_v4 else 'v5'}:{threads}:{root}"
     slot = _ENGINES.get(key)
     if slot is not None:
         return slot
@@ -196,7 +218,14 @@ def _get_engine(rec_route: str, *, use_v4: bool, threads: int = 4) -> _EngineSlo
             except Exception as exc:  # pragma: no cover - required dependency
                 raise OcrUnavailableError(f"RapidOCR is not installed: {exc}") from exc
             try:
-                engine = RapidOCR(params=build_ocr_params(rec_route, use_v4=use_v4, threads=threads))
+                engine = RapidOCR(
+                    params=build_ocr_params(
+                        rec_route,
+                        use_v4=use_v4,
+                        threads=threads,
+                        model_root_dir=root,
+                    )
+                )
             except Exception as exc:
                 raise OcrUnavailableError(f"Could not initialise OCR engine: {exc}") from exc
             slot = _EngineSlot(engine=engine, lock=threading.Lock())
@@ -210,10 +239,16 @@ def recognize_image(
     *,
     min_confidence: float = 0.45,
     threads: int = 4,
+    model_root_dir: str | Path | None = None,
 ) -> OcrImageResult:
     """Run OCR on a PIL image; returned boxes are in image pixels."""
     raw_language, rec_route, use_v4 = resolve_ocr_language(language)
-    slot = _get_engine(rec_route, use_v4=use_v4, threads=threads)
+    slot = _get_engine(
+        rec_route,
+        use_v4=use_v4,
+        threads=threads,
+        model_root_dir=model_root_dir,
+    )
     started = time.perf_counter()
     with slot.lock:
         try:
@@ -331,6 +366,7 @@ def run_ocr_pdf(
     *,
     dpi: int = 200,
     threads: int = 4,
+    model_root_dir: str | Path | None = None,
     progress: Callable[[float, str, str], None] | None = None,
 ) -> OcrDocumentResult:
     """OCR every page of a PDF into a document result in page points."""
@@ -350,7 +386,12 @@ def run_ocr_pdf(
             with suppress(Exception):
                 progress(5 + 85 * (index - 1) / max(1, total_pages), "OCR", f"Recognising page {index} of {total_pages}")
         image = render_page(pdf_path, index, dpi=dpi)
-        image_result = recognize_image(image, language, threads=threads)
+        image_result = recognize_image(
+            image,
+            language,
+            threads=threads,
+            model_root_dir=model_root_dir,
+        )
         width, height = sizes[index - 1]
         pages.append(
             ocr_page_result_from_image(

@@ -373,6 +373,7 @@ def ocr_command(
                 lang,
                 dpi=settings.ocr_dpi,
                 threads=settings.onnx_threads or 4,
+                model_root_dir=settings.model_dir / "rapidocr",
                 progress=update,
             )
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -26,7 +26,10 @@ RUN set -eux; \
     extras=""; \
     if [ "$INSTALL_FORMULA" = "1" ]; then extras="$extras --extra formula"; fi; \
     if [ "$INSTALL_TABLES" = "1" ]; then extras="$extras --extra tables"; fi; \
-    uv sync --frozen --no-dev --no-editable $extras
+    uv sync --frozen --no-dev --no-editable $extras; \
+    if [ "$INSTALL_TABLES" = "1" ]; then \
+      mkdir -p /app/.venv/lib/python3.12/site-packages/rapid_table/models; \
+    fi
 RUN if [ "$INSTALL_GPU" = "1" ]; then \
       uv pip uninstall --python /app/.venv/bin/python onnxruntime && \
       uv pip install --python /app/.venv/bin/python "onnxruntime-gpu>=1.20,<2"; \

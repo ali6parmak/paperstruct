@@ -78,8 +78,8 @@ threads, warm session.
 |---|---|
 | PP-DocLayoutV4 layout-only, warm, 6 pages across 2 PDFs | **1.73–1.97 s/page** (median ~1.85 s/page; inference + pre/post only, images pre-rendered) |
 | Heuristic backend, 15 fixture pages including OCR case | **79 ms/page** total pipeline |
-| PP-DocLayoutV4 pipeline, 15 fixture pages including model/OCR/formula load and multi-page cases | **2.12 s/page** aggregate, 32.1 s wall for 8 cases |
-| Peak RSS for the full benchmark process (layout + OCR + formula models loaded) | **~1.32 GB** |
+| PP-DocLayoutV4 pipeline, 15 fixture pages including model/OCR/formula load and multi-page cases | **1.99 s/page** aggregate, 30.0 s wall for 8 cases |
+| Peak RSS for the full benchmark process (layout + OCR + formula models loaded) | **~1.40 GB** |
 
 GPU: the backend selects `CUDAExecutionProvider` automatically when
 `onnxruntime-gpu` is installed (`PAPERSTRUCT_DEVICE=auto`), and `paperstruct doctor`
@@ -118,8 +118,10 @@ do not install both CPU and GPU wheels at once (swap, don't add).
 
 ## OCR research and decision
 
-- **RapidOCR 3.10** (PP-OCRv5 ONNX): pip-installable, CPU by default, bundled
-  default models, explicit `lang_type` routing. Chosen.
+- **RapidOCR 3.10** (PP-OCRv5 ONNX): pip-installable, CPU by default, explicit
+  `lang_type` routing. Chosen. `Global.model_root_dir` points at the user cache
+  (`<cache>/models/rapidocr`), so model files download lazily to a writable
+  cache instead of the installed package under read-only deployments (Docker).
 - Tesseract/ocrmypdf: requires system Tesseract + language packs; language code
   handling was the source of the old project's bug. Rejected as the default,
   though Tesseract can be added externally if needed.
@@ -231,7 +233,7 @@ design; it is a regression/smoke benchmark, not a claim of DocLayNet mAP.
 
 Latest measured run (CPU, 2026-12-22, `benchmarks/results/pp-doclayout-v4.json`):
 
-- 8/8 cases passed; 15 pages; 32.1 s wall; **2.12 s/page** aggregate; 1.32 GB peak RSS.
+- 8/8 cases passed; 15 pages; 30.0 s wall; **1.99 s/page** aggregate; 1.40 GB peak RSS.
 - Golden region recall 1.00 (10/10 regions across 4 PDFs), text retention 1.00,
   reading-order term accuracy 1.00, Markdown checks 24/24, table cell F1 1.00,
   formula LaTeX present, OCR case passed.

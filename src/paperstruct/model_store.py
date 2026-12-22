@@ -97,8 +97,9 @@ def layout_model_info(settings: Settings) -> ModelInfo:
 
 
 def list_models(settings: Settings) -> list[ModelInfo]:
-    ocr_dir = Path(__import__("rapidocr").__file__).parent / "models"
-    ocr_size = sum(p.stat().st_size for p in ocr_dir.glob("*") if p.is_file()) if ocr_dir.exists() else 0
+    ocr_dir = settings.model_dir / "rapidocr"
+    ocr_files = [p for p in ocr_dir.glob("*") if p.is_file()] if ocr_dir.exists() else []
+    ocr_size = sum(p.stat().st_size for p in ocr_files)
     try:
         from importlib.metadata import version as package_version
 
@@ -147,10 +148,10 @@ def list_models(settings: Settings) -> list[ModelInfo]:
             repo_id="RapidAI/RapidOCR",
             filename=None,
             path=str(ocr_dir),
-            cached=ocr_dir.exists(),
+            cached=bool(ocr_files),
             size_bytes=ocr_size,
             license="Apache-2.0",
-            description="PP-OCRv5 ONNX detection/recognition, language-routed. Extra models download on first use.",
+            description="PP-OCRv5 ONNX detection/recognition, language-routed. Models cache under the user model directory on first use.",
         ),
         ModelInfo(
             name="rapid-latex-ocr",

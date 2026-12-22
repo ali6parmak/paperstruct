@@ -308,9 +308,9 @@ Measured on 2026-12-22: 28 logical cores, x86-64, ONNX Runtime 1.32 CPU (8 intra
 | Metric | PP-DocLayoutV4 (default) | Heuristic offline fallback |
 |---|---:|---:|
 | Golden cases passed | **8 / 8** | 3 / 8 |
-| Aggregate pipeline time | 32.1 s · **2.12 s/page** | 1.4 s · **79 ms/page** |
+| Aggregate pipeline time | 30.0 s · **1.99 s/page** | 1.4 s · **79 ms/page** |
 | Layout-only warm inference | **1.73–1.97 s/page** (inference + pre/post, warm session, 6 pages) | — |
-| Peak RSS (whole benchmark process) | ~1.32 GB (layout + OCR + formula models) | ~0.71 GB |
+| Peak RSS (whole benchmark process) | ~1.40 GB (layout + OCR + formula models) | ~0.71 GB |
 | Mean text retention | **1.000** | 1.000 |
 | Reading-order term accuracy | **1.000** | 1.000 |
 | Golden region recall (10 regions, 4 fixtures) | **1.000** | 0.300 |

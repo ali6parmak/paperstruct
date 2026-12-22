@@ -157,7 +157,12 @@ def _get_engine(settings: Settings, language: str) -> tuple[Any, threading.Lock]
                 f"Table structure recognition is unavailable: {exc}. "
                 "Install it with `uv sync --extra tables`."
             ) from exc
-        ocr_params = build_ocr_params(rec_route, use_v4=use_v4, threads=threads)
+        ocr_params = build_ocr_params(
+            rec_route,
+            use_v4=use_v4,
+            threads=threads,
+            model_root_dir=settings.model_dir / "rapidocr",
+        )
         engine_cfg = {
             "onnxruntime.intra_op_num_threads": threads,
             "onnxruntime.inter_op_num_threads": 1,

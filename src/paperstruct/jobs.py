@@ -73,6 +73,7 @@ def _handle_ocr(ctx: JobContext) -> HandlerResult:
         language,
         dpi=ctx.settings.ocr_dpi,
         threads=ctx.settings.onnx_threads or 4,
+        model_root_dir=ctx.settings.model_dir / "rapidocr",
         progress=ctx.progress,
     )
     ctx.progress(92, "Writing PDF", "Adding hidden text layer")
