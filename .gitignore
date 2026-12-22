@@ -10,8 +10,9 @@ __pycache__/
 htmlcov/
 .coverage
 .coverage.*
-dist/
-build/
+/dist/
+/build/
+frontend/dist/
 
 # Node / frontend
 node_modules/

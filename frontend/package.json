@@ -1,0 +1,26 @@
+{
+  "name": "paperstruct-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@tsconfig/svelte": "^5.0.4",
+    "@types/node": "^26.6.12",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.4.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.2",
+    "marked": "^18.4.4",
+    "pdfjs-dist": "^6.5.438"
+  }
+}
