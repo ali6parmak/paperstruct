@@ -121,6 +121,148 @@ def tokenize(text: str) -> list[str]:
     return tokens
 
 
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "but",
+        "if",
+        "then",
+        "than",
+        "so",
+        "of",
+        "to",
+        "in",
+        "on",
+        "at",
+        "for",
+        "from",
+        "by",
+        "with",
+        "without",
+        "as",
+        "about",
+        "into",
+        "over",
+        "under",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "being",
+        "am",
+        "do",
+        "does",
+        "did",
+        "doing",
+        "have",
+        "has",
+        "had",
+        "having",
+        "can",
+        "could",
+        "should",
+        "would",
+        "may",
+        "might",
+        "must",
+        "will",
+        "shall",
+        "not",
+        "no",
+        "nor",
+        "too",
+        "very",
+        "just",
+        "also",
+        "again",
+        "further",
+        "once",
+        "there",
+        "here",
+        "this",
+        "that",
+        "these",
+        "those",
+        "it",
+        "its",
+        "they",
+        "them",
+        "their",
+        "he",
+        "him",
+        "his",
+        "she",
+        "her",
+        "we",
+        "our",
+        "us",
+        "i",
+        "me",
+        "my",
+        "you",
+        "your",
+        "what",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "when",
+        "where",
+        "why",
+        "how",
+        "please",
+        "tell",
+        "s",
+        "t",
+        "d",
+        "m",
+        "re",
+        "ve",
+        "ll",
+    }
+)
+_MONTH_NAMES = (
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+)
+_DATE_QUERY_RE = re.compile(
+    r"\b(?:dates?|dated|when|issued?|issuance|publish(?:ed|ing)?|publication|distributed|distribution|distr)\b",
+    re.IGNORECASE,
+)
+_PAGE_REF_RE = re.compile(r"\b(?:page|pg\.?|p\.)\s*#?\s*(\d{1,4})\b", re.IGNORECASE)
+_ORDINAL_PAGE_RE = re.compile(r"\b(first|second|third|fourth|fifth|last|final)\s+page\b", re.IGNORECASE)
+_ORDINAL_PAGES = {
+    "first": 1,
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "fifth": 5,
+    "last": -1,
+    "final": -1,
+}
+_FOLLOWUP_RE = re.compile(
+    r"\b(?:it|its|that|this|those|these|they|them|their|same|again|instead|earlier|previous|above|also|too)\b",
+    re.IGNORECASE,
+)
+_FURNITURE_TYPES = {SegmentType.page_header.value, SegmentType.page_footer.value}
+
+
 @dataclass(slots=True)
 class RetrievalChunk:
     page: int
@@ -130,63 +272,137 @@ class RetrievalChunk:
     score: float = 0.0
 
 
+def _content_tokens(text: str) -> list[str]:
+    return [token for token in tokenize(text) if token not in _STOPWORDS]
+
+
+def _referenced_pages(question: str, page_count: int) -> set[int]:
+    if page_count <= 0:
+        return set()
+    pages: set[int] = set()
+    for match in _PAGE_REF_RE.finditer(question):
+        number = int(match.group(1))
+        if 1 <= number <= page_count:
+            pages.add(number)
+    for match in _ORDINAL_PAGE_RE.finditer(question):
+        number = _ORDINAL_PAGES[match.group(1).lower()]
+        if number == -1:
+            number = page_count
+        if 1 <= number <= page_count:
+            pages.add(number)
+    return pages
+
+
+def _looks_like_followup(question: str) -> bool:
+    return bool(
+        _FOLLOWUP_RE.search(question)
+        or _PAGE_REF_RE.search(question)
+        or _ORDINAL_PAGE_RE.search(question)
+        or len(_content_tokens(question)) <= 3
+    )
+
+
+def _previous_user_question(history: list[dict[str, str]] | None) -> str | None:
+    for item in reversed(history or []):
+        if item.get("role") == "user":
+            content = item.get("content")
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+    return None
+
+
+def _add_query_weights(weights: dict[str, float], tokens: list[str], weight: float) -> None:
+    for token, count in Counter(tokens).items():
+        weights[token] = weights.get(token, 0.0) + weight * (1.0 + 0.25 * (count - 1))
+
+
 def build_chunks(document: Document) -> list[RetrievalChunk]:
     chunks: list[RetrievalChunk] = []
+    seen_furniture: set[tuple[str, str]] = set()
     for page in document.pages:
         for segment in sorted(page.segments, key=lambda item: item.reading_order):
-            if segment.type in {
-                SegmentType.picture,
-                SegmentType.page_header,
-                SegmentType.page_footer,
-            }:
+            if segment.type is SegmentType.picture:
                 continue
             text = segment.text.strip()
             if segment.type is SegmentType.formula and not text:
                 text = (segment.latex or "").strip()
             if not text:
                 continue
+            normalized = re.sub(r"\s+", " ", text)
+            if segment.type in {SegmentType.page_header, SegmentType.page_footer}:
+                furniture_key = (segment.type.value, normalized.casefold())
+                if furniture_key in seen_furniture:
+                    continue
+                seen_furniture.add(furniture_key)
             chunks.append(
                 RetrievalChunk(
                     page=page.number,
                     segment_id=segment.id,
                     segment_type=segment.type.value,
-                    text=re.sub(r"\s+", " ", text),
+                    text=normalized,
                 )
             )
     return chunks
 
 
-def retrieve_chunks(document: Document, question: str, *, top_k: int = 5) -> list[RetrievalChunk]:
+def retrieve_chunks(
+    document: Document,
+    question: str,
+    *,
+    top_k: int = 5,
+    history_question: str | None = None,
+) -> list[RetrievalChunk]:
     chunks = build_chunks(document)
     if not chunks or not question.strip():
         return []
-    query_tokens = tokenize(question)
-    if not query_tokens:
+
+    query_weights: dict[str, float] = {}
+    _add_query_weights(query_weights, _content_tokens(question), 1.0)
+    if history_question:
+        _add_query_weights(query_weights, _content_tokens(history_question), 0.45)
+    if _DATE_QUERY_RE.search(question) or (history_question and _DATE_QUERY_RE.search(history_question)):
+        month_weight = 0.55 if _DATE_QUERY_RE.search(question) else 0.35
+        for month in _MONTH_NAMES:
+            query_weights[month] = max(query_weights.get(month, 0.0), month_weight)
+        query_weights["distr"] = max(query_weights.get("distr", 0.0), 0.8 if _DATE_QUERY_RE.search(question) else 0.5)
+    page_refs = _referenced_pages(question, len(document.pages))
+    if not query_weights and not page_refs:
         return []
-    docs_tokens = [tokenize(f"{chunk.segment_type} {chunk.text}") for chunk in chunks]
+    without_page_refs = _PAGE_REF_RE.sub(" ", _ORDINAL_PAGE_RE.sub(" ", question))
+    page_only = bool(page_refs) and not _content_tokens(without_page_refs)
+
+    docs_tokens = [
+        _content_tokens(chunk.text if chunk.segment_type in _FURNITURE_TYPES else f"{chunk.segment_type} {chunk.text}")
+        for chunk in chunks
+    ]
     doc_frequency: Counter[str] = Counter()
     for tokens in docs_tokens:
         doc_frequency.update(set(tokens))
     total_docs = len(chunks)
     average_length = sum(len(tokens) for tokens in docs_tokens) / max(1, total_docs)
-    query_counts = Counter(query_tokens)
     normalized_question = re.sub(r"\s+", " ", question).strip().lower()
     k1, b = 1.4, 0.75
     scored: list[RetrievalChunk] = []
     for chunk, tokens in zip(chunks, docs_tokens, strict=True):
+        if page_only and chunk.page not in page_refs:
+            continue
         counts = Counter(tokens)
         length = max(1, len(tokens))
         score = 0.0
-        for token, query_count in query_counts.items():
+        for token, weight in query_weights.items():
             tf = counts.get(token, 0)
             if not tf:
                 continue
             idf = 1.0 + (total_docs - doc_frequency[token] + 0.5) / (doc_frequency[token] + 0.5)
-            score += (query_count * 0.5 + 0.5) * idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * length / average_length))
+            score += weight * idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * length / average_length))
         if len(normalized_question) >= 4 and normalized_question in chunk.text.lower():
             score *= 1.5
         if chunk.segment_type in {SegmentType.title.value, SegmentType.section_header.value}:
             score *= 1.1
+        if chunk.page in page_refs:
+            score = score * 1.5 + 20.0
+        elif chunk.page == 1 and chunk.segment_type in _FURNITURE_TYPES and score > 0:
+            score *= 1.35
         if score > 0:
             scored.append(
                 RetrievalChunk(
@@ -298,7 +514,13 @@ def plan_chat(
     if len(cleaned_question) > 4000:
         raise AppError("question is too long (max 4000 characters).", code="validation_error", status_code=422)
     resolved_model = client.resolve_model(model)
-    chunks = retrieve_chunks(document, cleaned_question, top_k=top_k)
+    previous_question = _previous_user_question(history)
+    history_query = (
+        previous_question
+        if previous_question and previous_question != cleaned_question and _looks_like_followup(cleaned_question)
+        else None
+    )
+    chunks = retrieve_chunks(document, cleaned_question, top_k=top_k, history_question=history_query)
     if not chunks:
         return ChatPlan(
             model=resolved_model,

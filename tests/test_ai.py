@@ -10,6 +10,7 @@ import pytest
 from paperstruct.ai import (
     OllamaClient,
     answer_question,
+    build_chunks,
     normalize_target_language,
     plan_chat,
     retrieve_chunks,
@@ -110,6 +111,101 @@ def make_doc() -> Document:
     )
 
 
+def make_date_doc() -> Document:
+    return Document(
+        id="date-doc",
+        filename="Vanuatu.pdf",
+        pages=[
+            Page(
+                number=1,
+                width=600,
+                height=800,
+                segments=[
+                    Segment(
+                        id="p1-s0",
+                        page=1,
+                        type=SegmentType.page_header,
+                        bbox=BBox(x0=10, y0=10, x1=500, y1=30),
+                        text="Distr.: General 13 June 2024",
+                        reading_order=0,
+                        confidence=0.95,
+                    ),
+                    Segment(
+                        id="p1-s1",
+                        page=1,
+                        type=SegmentType.title,
+                        bbox=BBox(x0=10, y0=40, x1=500, y1=70),
+                        text="Report of the Working Group",
+                        reading_order=1,
+                        confidence=0.95,
+                    ),
+                    Segment(
+                        id="p1-s2",
+                        page=1,
+                        type=SegmentType.text,
+                        bbox=BBox(x0=10, y0=80, x1=500, y1=110),
+                        text="Fifty-seventh session",
+                        reading_order=2,
+                        confidence=0.95,
+                    ),
+                    Segment(
+                        id="p1-s3",
+                        page=1,
+                        type=SegmentType.page_header,
+                        bbox=BBox(x0=400, y0=10, x1=550, y1=30),
+                        text="A/HRC/57/10",
+                        reading_order=3,
+                        confidence=0.95,
+                    ),
+                    Segment(
+                        id="p1-s4",
+                        page=1,
+                        type=SegmentType.page_footer,
+                        bbox=BBox(x0=10, y0=760, x1=300, y1=780),
+                        text="GE.24-09741",
+                        reading_order=4,
+                        confidence=0.95,
+                    ),
+                ],
+            ),
+            Page(
+                number=2,
+                width=600,
+                height=800,
+                segments=[
+                    Segment(
+                        id="p2-s0",
+                        page=2,
+                        type=SegmentType.page_header,
+                        bbox=BBox(x0=400, y0=10, x1=550, y1=30),
+                        text="A/HRC/57/10",
+                        reading_order=0,
+                        confidence=0.95,
+                    ),
+                    Segment(
+                        id="p2-s1",
+                        page=2,
+                        type=SegmentType.text,
+                        bbox=BBox(x0=10, y0=50, x1=500, y1=90),
+                        text="The review was held from 29 April to 10 May 2024.",
+                        reading_order=1,
+                        confidence=0.95,
+                    ),
+                    Segment(
+                        id="p2-s2",
+                        page=2,
+                        type=SegmentType.text,
+                        bbox=BBox(x0=10, y0=100, x1=500, y1=140),
+                        text="The first paragraph discusses other matters.",
+                        reading_order=2,
+                        confidence=0.95,
+                    ),
+                ],
+            ),
+        ],
+    )
+
+
 class FakeOllama:
     def __init__(self) -> None:
         self.chat_calls: list[dict[str, Any]] = []
@@ -202,6 +298,38 @@ def test_retrieval_ranks_relevant_chunk_first() -> None:
     # CJK character + bigram matching.
     cjk = retrieve_chunks(doc, "法国的首都是哪里？", top_k=2)
     assert cjk and cjk[0].segment_id == "p2-s0"
+
+
+def test_retrieval_includes_unique_page_furniture_and_document_date() -> None:
+    doc = make_date_doc()
+    chunks = build_chunks(doc)
+    header_ids = [chunk.segment_id for chunk in chunks if chunk.segment_type == "page_header"]
+    assert header_ids == ["p1-s0", "p1-s3"]
+    assert any(chunk.segment_id == "p1-s4" for chunk in chunks)
+
+    results = retrieve_chunks(doc, "What is the date of the document?", top_k=3)
+    assert results[0].segment_id == "p1-s0"
+    assert results[0].page == 1
+    assert "13 June 2024" in results[0].text
+
+    page_results = retrieve_chunks(doc, "What is on the first page?", top_k=3)
+    assert page_results
+    assert all(chunk.page == 1 for chunk in page_results)
+
+
+def test_followup_retrieval_uses_history_and_page_reference(settings: Settings) -> None:
+    fake = FakeOllama()
+    client = make_client(settings, fake)
+    history = [
+        {"role": "user", "content": "What is the date of the document?"},
+        {"role": "assistant", "content": "I could not find a date."},
+    ]
+    plan = plan_chat(make_date_doc(), "It should be in the first page", client, history=history)
+    assert plan.fallback is None
+    assert plan.citations
+    assert plan.citations[0].segment_id == "p1-s0"
+    assert "Distr.: General 13 June 2024" in plan.messages[-1]["content"]
+    assert "page=1 segment=p1-s0" in plan.messages[-1]["content"]
 
 
 def test_answer_question_with_citations(settings: Settings) -> None:
