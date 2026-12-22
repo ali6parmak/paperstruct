@@ -42,7 +42,7 @@
     { icon: 'table', label: 'Tables & formulas', detail: 'HTML cells and LaTeX' },
     { icon: 'eye', label: 'OCR when needed', detail: 'Scanned pages become searchable' },
     { icon: 'download', label: 'Clean exports', detail: 'Markdown, HTML, JSON, zip' },
-    { icon: 'sparkles', label: 'Local AI, optional', detail: 'Chat, translate, review via Ollama' },
+    { icon: 'sparkles', label: 'AI, your provider', detail: 'Local or hosted chat, translation, review' },
   ];
 
   function chooseFile() {

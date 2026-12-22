@@ -19,7 +19,7 @@ third-party numbers are labelled as such and were not trusted blindly.
 | OCR | **RapidOCR 3.10** (PP-OCRv5 ONNX routing) | Pure ONNX, CPU/GPU, Chinese/English/Japanese in one default route; explicit ISO→PP-OCR mapping avoids the old Tesseract-code mismatch. Searchable PDF via invisible text overlay. |
 | Tables | `pdfplumber.find_tables()` (digital grids) + clean HTML generation | Zero extra model for digital PDFs; reliable on ruled tables. Scanned tables fall back to OCR text. |
 | Formulas | Optional extra: **RapidLaTeXOCR** ONNX (171 MB cached, checksum pinned) | Keeps the default install small; LaTeX works on formula regions when enabled. |
-| Translation & assistant | Direct HTTP to Ollama (`/api/chat`, streaming) using `httpx`; no SDK dependency | Local-first, optional, degrades cleanly with a clear 503 when Ollama is not running. |
+| Translation & assistant | Pluggable HTTP providers: Ollama (default), OpenAI, OpenRouter, OpenCode, Anthropic/Claude and generic OpenAI-compatible; `httpx` only, no SDKs | Local-first default, hosted providers explicitly configured server-side; degrades cleanly with 503 when the provider is unavailable. Keys never leave the server. |
 | Retrieval | In-process lexical BM25-style scoring over structured segment chunks | No vector DB or embedding model required; deterministic and fast; citations map to page + segment ids. |
 | Persistence | SQLite (stdlib `sqlite3`, WAL) + filesystem per-document directories | Pipeline supports documents with zero shared mutable request state; in-process worker thread with persistent job queue. |
 | API | FastAPI `/api/v1`, canonical JSON schema `1.0`, job resources, SSE chat stream | One predictable shape, explicit error envelope, progress for long work. |
@@ -88,6 +88,33 @@ vs ~4.6 s/page on an older Xeon; expect large speedups on CUDA. The GPU path is
 implemented via standard ONNX Runtime providers; this machine's dev environment
 was measured on CPU. `uv sync --extra gpu` exists for installing the GPU wheel;
 do not install both CPU and GPU wheels at once (swap, don't add).
+
+## AI provider design
+
+- One narrow `AIProvider` interface in `src/paperstruct/providers.py`: status/readiness,
+  model listing/resolution, sync chat and async streaming chat. Retrieval, prompts,
+  citation construction, translation batching and review caching stay provider-agnostic.
+- Presets: `ollama` (native local API), `openai` (`api.openai.com/v1`),
+  `openrouter` (`openrouter.ai/api/v1`), `opencode`
+  (`opencode.ai/inference/openai/v1`, model list at `/inference/v1/models`),
+  `openai_compatible` (custom base URL, optional key) and `anthropic` (Messages API,
+  `x-api-key`, `anthropic-version: 2023-06-01`, system prompt separated, SSE
+  `content_block_delta` streaming). OpenCode's GPT/Claude Responses/Anthropic routes are
+  not routed automatically; the preset targets its Chat Completions family.
+- Configuration is server-side: `PAPERSTRUCT_AI_PROVIDER`, `AI_MODEL`, `AI_BASE_URL`,
+  `AI_MODELS_URL`, `AI_API_KEY`, `AI_TIMEOUT`; legacy Ollama variables still work.
+  The API key is a `SecretStr` and is never returned by `/api/v1/info` or logged.
+  `/info` returns a generic `ai` status with provider, remote flag, URL, models,
+  default model, readiness and actionable error. The browser cannot supply arbitrary
+  base URLs or credentials (SSRF/key-leak protection).
+- Remote providers are clear opt-in and explicitly labelled in the UI; retrieved
+  document context is sent only to the configured provider. Review cache keys include
+  provider id, model and document hash so different providers cannot collide.
+- OpenAI-compatible uses `/models`, `/chat/completions` and SSE `data:` chunks;
+  Anthropic uses `/models`, `/messages` and Anthropic SSE events. JSON-producing prompts
+  rely on explicit prompt instructions and existing JSON parsing/retry because not all
+  providers accept OpenAI `response_format`. Errors map to the existing envelope
+  (`ai_unavailable`, `ai_timeout`, `model_not_found`, `ai_model_error`, `ai_rate_limited`).
 
 ## OCR research and decision
 
@@ -201,9 +228,11 @@ Latest measured run (CPU, 2026-12-22, `benchmarks/results/pp-doclayout-v4.json`)
   export menu, options popover, library, OCR/translation controls, streaming
   document chat with clickable citations and an opt-in AI review. One origin
   serves API + built UI; no Gradio.
-- AI is optional and local-first: Ollama auto-detected; when absent, UI clearly
-  disables chat/translation and says why. AI review caches suggestions keyed by
-  document content + model; the deterministic document stays canonical.
+- AI is optional and local-first by default: the active provider (Ollama or a
+  configured hosted provider) is reported by `/info`; when unavailable, UI clearly
+  disables chat/translation and shows the provider error. AI review caches suggestions
+  keyed by provider + document content + model; the deterministic document stays
+  canonical.
 
 ## Rejected alternatives / deliberate limits
 

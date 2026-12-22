@@ -7,8 +7,17 @@ from pathlib import Path
 from typing import Literal
 
 from platformdirs import user_cache_dir, user_data_dir
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+AIProviderName = Literal[
+    "ollama",
+    "openai",
+    "openrouter",
+    "opencode",
+    "openai_compatible",
+    "anthropic",
+]
 
 
 def _default_data_dir() -> Path:
@@ -50,6 +59,13 @@ class Settings(BaseSettings):
     ollama_model: str = ""
     ollama_timeout: float = Field(default=180.0, ge=1.0, le=3600.0)
 
+    ai_provider: AIProviderName = "ollama"
+    ai_model: str = ""
+    ai_base_url: str = ""
+    ai_models_url: str = ""
+    ai_api_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    ai_timeout: float | None = Field(default=None, ge=1.0, le=3600.0)
+
     log_level: str = "INFO"
     web_dist: Path | None = None
 
@@ -57,6 +73,31 @@ class Settings(BaseSettings):
     @classmethod
     def _clean_ollama_url(cls, value: str) -> str:
         return value.rstrip("/")
+
+    @field_validator("ai_provider", mode="before")
+    @classmethod
+    def _normalize_provider(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        normalized = value.strip().lower().replace("-", "_")
+        aliases = {
+            "claude": "anthropic",
+            "open_ai": "openai",
+            "compatible": "openai_compatible",
+            "custom": "openai_compatible",
+            "local": "ollama",
+        }
+        return aliases.get(normalized, normalized)
+
+    @field_validator("ai_base_url", "ai_models_url")
+    @classmethod
+    def _clean_ai_url(cls, value: str) -> str:
+        return value.strip().rstrip("/")
+
+    @field_validator("ai_model")
+    @classmethod
+    def _clean_ai_model(cls, value: str) -> str:
+        return value.strip()
 
     @property
     def model_dir(self) -> Path:

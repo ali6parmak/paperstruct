@@ -90,8 +90,8 @@
   let ocrLanguages = $derived(info?.capabilities.ocr_languages ?? FALLBACK_LANGUAGES);
   let layoutBackends = $derived(info?.layout_backends ?? []);
   let formulaAvailable = $derived(info?.capabilities.formulas ?? false);
-  let ollama = $derived(info?.ollama ?? null);
-  let aiReady = $derived(Boolean(ollama?.available && ollama.models.length > 0 && ollama.default_model));
+  let ai = $derived(info?.ai ?? null);
+  let aiReady = $derived(Boolean(ai?.ready));
   let busy = $derived(analyzing || ocrRunning || translating);
   let selectedBackend = $derived(layoutBackends.find((backend) => backend.name === options.layout));
   let ocrLineCount = $derived.by(() => {
@@ -101,9 +101,9 @@
   });
 
   $effect(() => {
-    if (!translationModel && ollama?.default_model) translationModel = ollama.default_model;
-    if (translationModel && ollama && !ollama.models.includes(translationModel)) {
-      translationModel = ollama.default_model ?? ollama.models[0] ?? '';
+    if (!translationModel && ai?.default_model) translationModel = ai.default_model;
+    if (translationModel && ai && !ai.models.includes(translationModel)) {
+      translationModel = ai.default_model ?? ai.models[0] ?? '';
     }
   });
 
@@ -322,9 +322,9 @@
           <div class="ai-inline">
             <Icon name="sparkles" size={16} />
             <div>
-              <strong>{ollama?.available ? 'No Ollama model installed' : 'Ollama is not reachable'}</strong>
+              <strong>{ai?.available ? 'No AI model is available' : `${ai?.provider_name ?? 'AI provider'} is not ready`}</strong>
               <span>
-                {ollama?.available ? 'Run `ollama pull llama3.2` to enable translation.' : 'Start Ollama (`ollama serve`) to translate, chat and review.'}
+                {ai?.error ?? 'Check the configured provider, API key and model to enable translation.'}
               </span>
               <button class="mini-link" onclick={() => void onRefreshInfo()}><Icon name="refresh" size={12} /> Check again</button>
             </div>
@@ -340,15 +340,18 @@
               </select>
             </label>
             <label class="form-field">
-              <span>Ollama model</span>
+              <span>{ai?.provider_name ?? 'AI'} model</span>
               <select class="select" bind:value={translationModel} disabled={translating}>
-                {#each ollama?.models ?? [] as model}
+                {#each ai?.models ?? [] as model}
                   <option value={model}>{model}</option>
                 {/each}
               </select>
             </label>
           </div>
           <p class="field-note">Translates headings, paragraphs, lists, captions and table cells while keeping layout, images and formulas intact.</p>
+          {#if ai?.remote}
+            <p class="field-note warn">Hosted provider: translated text is sent to {ai.provider_name}.</p>
+          {/if}
           {#if translating}
             <div class="job-progress">
               <div class="job-progress-top">

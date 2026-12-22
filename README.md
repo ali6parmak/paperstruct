@@ -160,7 +160,7 @@ curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/ocr" \
   -H "Content-Type: application/json" -d '{"lang":"en"}'
 curl -sS "http://127.0.0.1:8000/api/v1/jobs/$JOB_ID/artifact" -o sample-ocr.pdf
 
-# 6. Optional AI (needs Ollama)
+# 6. Optional AI (Ollama by default, or a configured hosted provider)
 curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/chat" \
   -H "Content-Type: application/json" -d '{"question":"What is this document about?"}'
 curl -sS -N -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/chat/stream" \
@@ -170,7 +170,7 @@ curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/translate" \
 curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/ai/review" -d '{}'
 ```
 
-Other useful endpoints: `GET /health`, `GET /info` (capabilities, ONNX providers, Ollama status), `GET /models`, `GET /documents`, `GET /documents/{id}/pdf`, `GET /jobs`, `POST /jobs/{id}/cancel`, `DELETE /documents/{id}`.
+Other useful endpoints: `GET /health`, `GET /info` (capabilities, ONNX providers, configured AI provider status), `GET /models`, `GET /documents`, `GET /documents/{id}/pdf`, `GET /jobs`, `POST /jobs/{id}/cancel`, `DELETE /documents/{id}`.
 
 **Response shapes are explicit.** Analyse returns a canonical `Document` when synchronous, or `202` + a `Job` when asynchronous or above `PAPERSTRUCT_SYNC_PAGE_LIMIT`. A job always carries `status`, `progress`, `stage`, `message`, `result`, `error` and optional `artifact_url`. `GET /documents/{id}` returns the canonical document with page image URLs; every page image is also available on demand.
 
@@ -194,7 +194,7 @@ Codes include `invalid_pdf`, `file_too_large`, `too_many_pages`, `document_not_f
 - **Preview** — server-rendered HTML export in a sandboxed iframe, side by side with the PDF; opening it saves pending edits.
 - **Export** — Markdown, HTML, JSON or complete zip, optional table of contents; downloads use server-generated filenames.
 - **Options** — choose layout backend, OCR mode/language, tables/formulas; re-analyse; run OCR and download the searchable PDF; translate and preview Markdown/HTML.
-- **Assistant** — when Ollama is available: streaming chat grounded in segments, citations that jump to the page and highlight the region, AI review suggestions with optional text apply, and clear unavailable states with copy-paste setup commands.
+- **Assistant** — when the configured AI provider is ready: streaming chat grounded in segments, citations that jump to the page and highlight the region, AI review suggestions with optional text apply, and clear unavailable states showing the provider error. Hosted providers are explicitly labelled.
 
 Keyboard shortcuts: `E` edit mode · `N` draw region · `Esc` cancel/deselect · `Delete`/`Backspace` delete selected (edit mode) · `←`/`→` or `PageUp`/`PageDown` pages · `Ctrl/⌘+S` save.
 
@@ -280,7 +280,7 @@ Full research notes and rejected alternatives are in [`docs/DECISIONS.md`](docs/
 - **OCR: RapidOCR 3.10 + PP-OCRv5 ONNX** (Apache-2.0) — pip-installable, CPU/GPU, explicit ISO→route mapping (`fr/de/es/… → latin`, `ko → korean`, `ja → japan`, `ru → cyrillic`, `zh-TW → chinese_cht`). No Tesseract codes sent to the wrong engine.
 - **Formulas: optional RapidLaTeXOCR ONNX** — keeps default install lean; only downloads when a formula region is recognised after `--extra formula`.
 - **Tables: pdfplumber grid detection** — ruled digital tables become HTML with empty border rows/columns removed and false positives from aligned text rejected. Scanned tables keep OCR text and can be edited manually.
-- **AI: direct Ollama HTTP calls** — no SDK, local-first, lexical BM25-style retrieval over structured segments, no vector database. When Ollama is down, `/info` says so and AI endpoints return `503 ai_unavailable` with setup instructions.
+- **AI: pluggable HTTP providers** — Ollama (default, local), OpenAI, OpenRouter, OpenCode, Anthropic/Claude and any OpenAI-compatible endpoint. No SDK dependency; server-side provider/API-key configuration. Retrieval stays local and lexical (BM25-style over structured segments, no vector database). When the provider is unavailable, `/info` says so and AI endpoints return `503 ai_unavailable`.
 - **Frontend: Svelte 5 + Vite + pdf.js** — no component framework; built assets committed so `uv sync && uv run paperstruct serve` is enough.
 
 ## Benchmarks
@@ -325,9 +325,15 @@ Environment variables use the `PAPERSTRUCT_` prefix (or a local `.env`):
 | `PAPERSTRUCT_MAX_UPLOAD_MB` | `100` | Upload limit; rejected with `413 file_too_large` |
 | `PAPERSTRUCT_MAX_PAGES` | `500` | Page limit; rejected with `422 too_many_pages` |
 | `PAPERSTRUCT_SYNC_PAGE_LIMIT` | `12` | Above this, analyze automatically returns a `202` job |
-| `PAPERSTRUCT_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama base URL (Compose uses `http://ollama:11434`) |
-| `PAPERSTRUCT_OLLAMA_MODEL` | empty (auto first model) | Default Ollama model; API can select another installed model |
-| `PAPERSTRUCT_OLLAMA_TIMEOUT` | `180` | Read timeout in seconds |
+| `PAPERSTRUCT_AI_PROVIDER` | `ollama` | `ollama`, `openai`, `openrouter`, `opencode`, `openai_compatible` or `anthropic` |
+| `PAPERSTRUCT_AI_MODEL` | empty (first available) | Default model for the active provider; the UI can select another listed model |
+| `PAPERSTRUCT_AI_API_KEY` | empty | Server-side API key for hosted providers; never returned by `/info` or logs |
+| `PAPERSTRUCT_AI_BASE_URL` | provider preset | Override base URL (required for `openai_compatible`) |
+| `PAPERSTRUCT_AI_MODELS_URL` | provider preset | Override model-list endpoint when a gateway uses a different path |
+| `PAPERSTRUCT_AI_TIMEOUT` | `180` | Read timeout in seconds for the active AI provider |
+| `PAPERSTRUCT_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama base URL (Compose uses `http://ollama:11434`; `AI_BASE_URL` overrides) |
+| `PAPERSTRUCT_OLLAMA_MODEL` | empty (auto first model) | Legacy Ollama default model; `AI_MODEL` overrides |
+| `PAPERSTRUCT_OLLAMA_TIMEOUT` | `180` | Legacy Ollama timeout when `AI_TIMEOUT` is unset |
 | `PAPERSTRUCT_LOG_LEVEL` | `INFO` | `serve --log-level` overrides |
 | `PAPERSTRUCT_WEB_DIST` | bundled `web/dist` | Override static UI directory |
 
@@ -360,6 +366,7 @@ Slow tests require the layout model cache (or network access on the first run). 
 - **OCR language routing is explicit.** `auto` uses the PP-OCRv5 Chinese/English/Japanese route; choose `en`, `fr`, `de`, `ko`, `ja`, `ar`, `ru`, etc. for other scans. `ocr: "always"` still prefers a good digital text layer unless OCR produces >1.2× more characters on that page. Rotated pages are rasterised at 150 DPI when building a searchable PDF.
 - **Translation protects structure but simplifies tables.** Headings, paragraphs, list items, captions, footnotes and table cell text are translated; formula, code, images and table markup stay intact. Link spans are cleared on translated segments because offsets change. Translated previews are in the job result and modal; they are not written back over the canonical document.
 - **Chat retrieval is lexical.** BM25-style scoring over segment chunks (English + CJK unigrams/bigrams), no embeddings. Good for targeted questions and citations; not a substitute for a full RAG stack. The assistant refuses when the model/endpoint is unavailable.
+- **Hosted AI sends retrieved document context to that provider.** Ollama is the local-first default; OpenAI/OpenRouter/OpenCode/Anthropic/custom endpoints are explicit opt-in through server environment variables. API keys stay server-side.
 - **Single worker per process.** Jobs are persistent in SQLite and recovered after restart, but there is no distributed queue. Run one API process per data directory.
 - **No Office/EPUB input**, no OCR for vertical-script legacy models beyond PP-OCR routes, no digitisation of handwritten math.
 - **Page furniture** (`page_header`/`page_footer`) is kept in JSON but omitted from Markdown/HTML by default; JSON always contains every segment.

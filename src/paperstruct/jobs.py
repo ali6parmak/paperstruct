@@ -11,11 +11,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from paperstruct.ai import OllamaClient, translate_document
+from paperstruct.ai import translate_document
 from paperstruct.config import Settings
 from paperstruct.errors import AppError
 from paperstruct.ocr import build_searchable_pdf, resolve_ocr_language, run_ocr_pdf
 from paperstruct.pipeline import analyze_pdf
+from paperstruct.providers import create_ai_provider
 from paperstruct.schema import AnalyzeOptions
 from paperstruct.storage import Job, Storage
 
@@ -94,7 +95,7 @@ def _handle_translate(ctx: JobContext) -> HandlerResult:
     source = ctx.storage.source_pdf_path(document_id)
     target_lang = str(ctx.job.payload.get("target_lang") or "")
     model = ctx.job.payload.get("model")
-    client = OllamaClient(ctx.settings)
+    client = create_ai_provider(ctx.settings)
     result = translate_document(
         document,
         target_lang,

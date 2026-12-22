@@ -1,4 +1,4 @@
-"""Optional local AI: Ollama client, grounded retrieval, translation and review."""
+"""Optional AI: provider adapters, grounded retrieval, translation and review."""
 
 from __future__ import annotations
 
@@ -8,16 +8,15 @@ import json
 import logging
 import re
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
 from pydantic import BaseModel, Field
 
-from paperstruct.config import Settings
 from paperstruct.convert import convert_document
 from paperstruct.errors import AiModelError, AiUnavailableError, AppError
+from paperstruct.providers import AIProvider, OllamaClient  # noqa: F401
 from paperstruct.schema import ConvertFormat, ConvertOptions, Document, SegmentType
 
 logger = logging.getLogger(__name__)
@@ -94,236 +93,6 @@ def normalize_target_language(target_lang: str) -> tuple[str, str]:
         code="invalid_language",
         status_code=422,
     )
-
-
-# ---------------------------------------------------------------------------
-# Ollama HTTP client
-
-
-def _ai_unavailable(base_url: str, detail: str | None = None) -> AiUnavailableError:
-    message = f"Cannot reach Ollama at {base_url}. Start it with `ollama serve` and pull a model (e.g. `ollama pull llama3.2`)."
-    if detail:
-        message = f"{message} ({detail})"
-    return AiUnavailableError(message, detail=detail)
-
-
-class OllamaClient:
-    def __init__(
-        self,
-        settings: Settings,
-        *,
-        sync_transport: httpx.BaseTransport | None = None,
-        async_transport: httpx.AsyncBaseTransport | None = None,
-    ) -> None:
-        self.base_url = settings.ollama_url.rstrip("/")
-        self.timeout = settings.ollama_timeout
-        self.default_model = settings.ollama_model.strip()
-        self._sync_transport = sync_transport
-        self._async_transport = async_transport
-
-    def _sync_client(self, *, timeout: float | None = None) -> httpx.Client:
-        read_timeout = timeout if timeout is not None else self.timeout
-        return httpx.Client(
-            base_url=self.base_url,
-            timeout=httpx.Timeout(read_timeout, connect=2.0),
-            transport=self._sync_transport,
-        )
-
-    def _async_client(self, *, timeout: float | None = None) -> httpx.AsyncClient:
-        read_timeout = timeout if timeout is not None else self.timeout
-        return httpx.AsyncClient(
-            base_url=self.base_url,
-            timeout=httpx.Timeout(read_timeout, connect=3.0),
-            transport=self._async_transport,
-        )
-
-    def list_models(self) -> list[str]:
-        try:
-            with self._sync_client(timeout=4.0) as client:
-                response = client.get("/api/tags")
-                if response.status_code >= 400:
-                    raise _ai_unavailable(self.base_url, f"HTTP {response.status_code}")
-                data = response.json()
-        except httpx.TimeoutException as exc:
-            raise _ai_unavailable(self.base_url, "timed out") from exc
-        except httpx.HTTPError as exc:
-            raise _ai_unavailable(self.base_url, str(exc)) from exc
-        except ValueError as exc:
-            raise _ai_unavailable(self.base_url, "invalid response") from exc
-        models: list[str] = []
-        for item in data.get("models", []) if isinstance(data, dict) else []:
-            if isinstance(item, dict):
-                name = item.get("name") or item.get("model")
-                if name:
-                    models.append(str(name))
-        return sorted(set(models))
-
-    def status(self) -> dict[str, Any]:
-        try:
-            models = self.list_models()
-        except AiUnavailableError as exc:
-            return {
-                "available": False,
-                "url": self.base_url,
-                "models": [],
-                "default_model": None,
-                "error": exc.message,
-            }
-        default_model = self._choose_default(models)
-        return {
-            "available": True,
-            "url": self.base_url,
-            "models": models,
-            "default_model": default_model,
-            "error": None if models else "Ollama is running but no models are installed. Run `ollama pull llama3.2`.",
-        }
-
-    def _choose_default(self, models: list[str]) -> str | None:
-        if not models:
-            return None
-        if self.default_model:
-            matched = self._match_model(self.default_model, models)
-            if matched:
-                return matched
-        return models[0]
-
-    @staticmethod
-    def _match_model(requested: str, models: list[str]) -> str | None:
-        if requested in models:
-            return requested
-        base = requested.split(":")[0]
-        for name in models:
-            if name.split(":")[0] == base:
-                return name
-        return None
-
-    def resolve_model(self, requested: str | None = None) -> str:
-        models = self.list_models()
-        if not models:
-            raise AiUnavailableError(
-                "Ollama is running but has no models installed. Run `ollama pull llama3.2` first.",
-                detail="no_models",
-            )
-        if requested and requested.strip():
-            matched = self._match_model(requested.strip(), models)
-            if not matched:
-                raise AiModelError(
-                    f"Ollama model {requested!r} is not installed. Available models: {', '.join(models)}.",
-                    code="model_not_found",
-                    status_code=400,
-                )
-            return matched
-        if self.default_model:
-            matched = self._match_model(self.default_model, models)
-            if matched:
-                return matched
-        return models[0]
-
-    def _handle_error_response(self, response: httpx.Response) -> None:
-        message = f"Ollama returned HTTP {response.status_code}."
-        try:
-            data = response.json()
-            if isinstance(data, dict) and data.get("error"):
-                message = str(data["error"])
-        except Exception:
-            pass
-        if response.status_code == 404:
-            raise AiModelError(message, code="model_not_found", status_code=400)
-        raise AiModelError(message, code="ai_model_error", status_code=502)
-
-    def chat(
-        self,
-        messages: list[dict[str, str]],
-        model: str,
-        *,
-        format: str | None = None,
-        temperature: float = 0.1,
-        timeout: float | None = None,
-    ) -> str:
-        payload: dict[str, Any] = {
-            "model": model,
-            "messages": messages,
-            "stream": False,
-            "options": {"temperature": temperature},
-        }
-        if format:
-            payload["format"] = format
-        try:
-            with self._sync_client(timeout=timeout) as client:
-                response = client.post("/api/chat", json=payload)
-                if response.status_code >= 400:
-                    self._handle_error_response(response)
-                data = response.json()
-        except (AiModelError, AiUnavailableError):
-            raise
-        except httpx.TimeoutException as exc:
-            raise AiUnavailableError(
-                f"Ollama timed out after {timeout or self.timeout:.0f}s. Try a smaller/faster model or increase PAPERSTRUCT_OLLAMA_TIMEOUT.",
-                code="ai_timeout",
-                status_code=504,
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise _ai_unavailable(self.base_url, str(exc)) from exc
-        except ValueError as exc:
-            raise AiModelError("Ollama returned invalid JSON.", code="ai_model_error", status_code=502) from exc
-        message = data.get("message") if isinstance(data, dict) else None
-        content = message.get("content") if isinstance(message, dict) else None
-        if content is None and isinstance(data, dict):
-            content = data.get("response")
-        return str(content or "")
-
-    async def astream_chat(
-        self,
-        messages: list[dict[str, str]],
-        model: str,
-        *,
-        temperature: float = 0.1,
-    ) -> AsyncIterator[str]:
-        payload = {
-            "model": model,
-            "messages": messages,
-            "stream": True,
-            "options": {"temperature": temperature},
-        }
-        try:
-            async with self._async_client() as client, client.stream("POST", "/api/chat", json=payload) as response:
-                if response.status_code >= 400:
-                    body = await response.aread()
-                    message = f"Ollama returned HTTP {response.status_code}."
-                    try:
-                        data = json.loads(body)
-                        if isinstance(data, dict) and data.get("error"):
-                            message = str(data["error"])
-                    except Exception:
-                        pass
-                    raise AiModelError(message, code="ai_model_error", status_code=502)
-                async for line in response.aiter_lines():
-                    if not line.strip():
-                        continue
-                    try:
-                        data = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(data, dict) and data.get("error"):
-                        raise AiModelError(str(data["error"]), code="ai_model_error", status_code=502)
-                    message_data = data.get("message") if isinstance(data, dict) else None
-                    content = message_data.get("content") if isinstance(message_data, dict) else None
-                    if content is None and isinstance(data, dict):
-                        content = data.get("response")
-                    if content:
-                        yield str(content)
-                    if isinstance(data, dict) and data.get("done"):
-                        break
-        except (AiModelError, AiUnavailableError):
-            raise
-        except httpx.TimeoutException as exc:
-            raise AiUnavailableError(
-                "Ollama timed out while generating a response.",
-                code="ai_timeout",
-                status_code=504,
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise _ai_unavailable(self.base_url, str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -517,7 +286,7 @@ class ChatPlan:
 def plan_chat(
     document: Document,
     question: str,
-    client: OllamaClient,
+    client: AIProvider,
     *,
     model: str | None = None,
     history: list[dict[str, str]] | None = None,
@@ -547,7 +316,7 @@ def plan_chat(
 def answer_question(
     document: Document,
     question: str,
-    client: OllamaClient,
+    client: AIProvider,
     *,
     model: str | None = None,
     history: list[dict[str, str]] | None = None,
@@ -613,7 +382,7 @@ def _parse_json_object(raw: str) -> Any:
     return json.loads(text)
 
 
-def _translate_single_plain(client: OllamaClient, model: str, text: str, language_name: str) -> str:
+def _translate_single_plain(client: AIProvider, model: str, text: str, language_name: str) -> str:
     response = client.chat(
         [
             {
@@ -634,7 +403,7 @@ def _translate_single_plain(client: OllamaClient, model: str, text: str, languag
 
 
 def _translate_batch(
-    client: OllamaClient,
+    client: AIProvider,
     model: str,
     texts: list[str],
     language_name: str,
@@ -714,7 +483,7 @@ def _replace_table_cells(table_html: str, translations: list[str]) -> str:
 def translate_document(
     document: Document,
     target_lang: str,
-    client: OllamaClient,
+    client: AIProvider,
     *,
     model: str | None = None,
     pdf_path: str | None = None,
@@ -823,7 +592,7 @@ REVIEW_ACTIONS = {"relabel", "edit_text", "check_table", "check_formula", "other
 
 def review_document(
     document: Document,
-    client: OllamaClient,
+    client: AIProvider,
     *,
     model: str | None = None,
 ) -> ReviewResult:
@@ -912,6 +681,9 @@ def review_document(
     return ReviewResult(model=resolved_model, suggestions=suggestions)
 
 
-def review_cache_key(document: Document, model: str, task: str = "review") -> str:
+def review_cache_key(
+    document: Document, model: str, task: str = "review", *, provider_id: str = ""
+) -> str:
     digest = hashlib.sha256(document.model_dump_json().encode("utf-8")).hexdigest()
-    return f"{task}:{model}:{digest}"
+    prefix = f"{provider_id}:" if provider_id else ""
+    return f"{task}:{prefix}{model}:{digest}"

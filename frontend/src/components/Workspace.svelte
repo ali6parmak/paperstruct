@@ -580,8 +580,8 @@
           </button>
           <button class="panel-tab" class:active={panelTab === 'assistant'} role="tab" aria-selected={panelTab === 'assistant'} onclick={() => void selectTab('assistant')}>
             <Icon name="sparkles" size={15} /> <span>Assistant</span>
-            {#if info?.ollama?.available && info.ollama.models.length > 0}
-              <span class="ai-live" title="Ollama is available"></span>
+            {#if info?.ai?.ready}
+              <span class="ai-live" title={`${info.ai.provider_name} is available`}></span>
             {/if}
           </button>
         </div>

@@ -24,7 +24,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from paperstruct import __version__
 from paperstruct.ai import (
-    OllamaClient,
     answer_question,
     normalize_target_language,
     plan_chat,
@@ -46,6 +45,7 @@ from paperstruct.jobs import JobRunner
 from paperstruct.model_store import list_models
 from paperstruct.ocr import SUPPORTED_OCR_LANGUAGES, resolve_ocr_language
 from paperstruct.pipeline import analyze_pdf
+from paperstruct.providers import AIProvider, create_ai_provider
 from paperstruct.render import image_to_jpeg_bytes, image_to_png_bytes, render_page
 from paperstruct.schema import (
     SCHEMA_VERSION,
@@ -147,11 +147,11 @@ def _error_payload(code: str, message: str, detail: Any = None) -> dict[str, Any
 # Application factory
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, ai_provider: AIProvider | None = None) -> FastAPI:
     active_settings = settings or get_settings()
     storage = Storage(active_settings)
     runner = JobRunner(storage, active_settings)
-    ollama = OllamaClient(active_settings)
+    provider = ai_provider or create_ai_provider(active_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -180,7 +180,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = active_settings
     app.state.storage = storage
     app.state.runner = runner
-    app.state.ollama = ollama
+    app.state.ai = provider
 
     # ----------------------------------------------------------- error handling
 
@@ -259,7 +259,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/info", tags=["system"])
     async def info() -> dict[str, Any]:
-        ollama_status = await run_in_threadpool(ollama.status)
+        ai_status = await run_in_threadpool(provider.status)
         models_info = await run_in_threadpool(list_models, active_settings)
         try:
             import onnxruntime as ort
@@ -285,16 +285,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "tables": True,
                 "formulas": formula_installed,
                 "formula_models_cached": formula_cached,
-                "translation": ollama_status["available"],
-                "assistant": ollama_status["available"],
-                "ai_review": ollama_status["available"],
+                "translation": ai_status["ready"],
+                "assistant": ai_status["ready"],
+                "ai_review": ai_status["ready"],
             },
             "device": {
                 "configured": active_settings.device,
                 "onnxruntime_version": ort_version,
                 "onnx_providers": providers,
             },
-            "ollama": ollama_status,
+            "ai": ai_status,
             "limits": {
                 "max_upload_mb": active_settings.max_upload_mb,
                 "max_pages": active_settings.max_pages,
@@ -531,7 +531,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         record = await run_in_threadpool(storage.get_document_record, document_id)
         language_code, _language_name = normalize_target_language(payload.target_lang)
         document = await run_in_threadpool(storage.get_document, document_id)
-        resolved_model = await run_in_threadpool(ollama.resolve_model, payload.model)
+        resolved_model = await run_in_threadpool(provider.resolve_model, payload.model)
         if payload.run_async or async_query or record.page_count > active_settings.sync_page_limit:
             job = await run_in_threadpool(
                 runner.submit,
@@ -550,7 +550,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             translate_document,
             document,
             language_code,
-            ollama,
+            provider,
             model=resolved_model,
             pdf_path=str(source),
         )
@@ -564,7 +564,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             answer_question,
             document,
             payload.question,
-            ollama,
+            provider,
             model=payload.model,
             history=history,
         )
@@ -578,7 +578,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             plan_chat,
             document,
             payload.question,
-            ollama,
+            provider,
             model=payload.model,
             history=history,
         )
@@ -589,7 +589,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if plan.fallback is not None:
                     yield _sse({"type": "token", "content": plan.fallback})
                 else:
-                    async for token in ollama.astream_chat(plan.messages, plan.model, temperature=0.1):
+                    async for token in provider.astream_chat(plan.messages, plan.model, temperature=0.1):
                         yield _sse({"type": "token", "content": token})
                 yield _sse(
                     {
@@ -621,8 +621,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         request_payload = payload or ReviewRequest()
         document = await run_in_threadpool(storage.get_document, document_id)
-        resolved_model = await run_in_threadpool(ollama.resolve_model, request_payload.model)
-        cache_key = review_cache_key(document, resolved_model, "review")
+        resolved_model = await run_in_threadpool(provider.resolve_model, request_payload.model)
+        cache_key = review_cache_key(
+            document, resolved_model, "review", provider_id=provider.provider_id
+        )
         cached = await run_in_threadpool(storage.get_cache, cache_key)
         if isinstance(cached, dict):
             try:
@@ -632,7 +634,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return result
             except Exception:
                 logger.debug("Ignoring invalid cached review result")
-        result = await run_in_threadpool(review_document, document, ollama, model=resolved_model)
+        result = await run_in_threadpool(review_document, document, provider, model=resolved_model)
         payload_data = result.model_dump(mode="json")
         await run_in_threadpool(storage.set_cache, cache_key, payload_data)
         return payload_data

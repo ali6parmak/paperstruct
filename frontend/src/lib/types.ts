@@ -128,8 +128,12 @@ export interface Job {
   finished_at?: string | null;
 }
 
-export interface OllamaStatus {
+export interface AIStatus {
+  provider: string;
+  provider_name: string;
+  remote: boolean;
   available: boolean;
+  ready: boolean;
   url: string;
   models: string[];
   default_model?: string | null;
@@ -175,7 +179,7 @@ export interface ServiceInfo {
     onnxruntime_version?: string | null;
     onnx_providers: string[];
   };
-  ollama: OllamaStatus;
+  ai: AIStatus;
   limits: {
     max_upload_mb: number;
     max_pages: number;

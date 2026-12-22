@@ -13,11 +13,17 @@ from paperstruct.ai import (
     normalize_target_language,
     plan_chat,
     retrieve_chunks,
+    review_cache_key,
     review_document,
     translate_document,
 )
 from paperstruct.config import Settings
 from paperstruct.errors import AiModelError, AiUnavailableError, AppError
+from paperstruct.providers import (
+    AnthropicClient,
+    OpenAICompatibleClient,
+    create_ai_provider,
+)
 from paperstruct.schema import BBox, Document, Page, Segment, SegmentType
 
 
@@ -300,6 +306,200 @@ def test_review_returns_filtered_suggestions(settings: Settings) -> None:
     assert suggestion.action == "relabel"
     assert suggestion.page == 1
     assert "verified" in suggestion.reason
+
+
+def test_openai_compatible_chat_models_and_stream(settings: Settings) -> None:
+    calls: list[tuple[str, str, str | None, dict[str, Any] | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        calls.append((request.method, request.url.path, request.headers.get("authorization"), body))
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "gpt-a"}, {"id": "gpt-b"}]})
+        if request.url.path.endswith("/chat/completions"):
+            if body and body.get("stream"):
+                lines = [
+                    'data: {"choices":[{"delta":{"content":"Hel"}}]}',
+                    'data: {"choices":[{"delta":{"content":"lo"}}]}',
+                    "data: [DONE]",
+                ]
+                return httpx.Response(
+                    200,
+                    text="\n\n".join(lines) + "\n\n",
+                    headers={"content-type": "text/event-stream"},
+                )
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Hello"}}]})
+        return httpx.Response(404, json={"error": {"message": "not found"}})
+
+    transport = httpx.MockTransport(handler)
+    configured = settings.model_copy(
+        update={"ai_provider": "openai", "ai_api_key": "sk-test-secret", "ai_model": "gpt-b"}
+    )
+    client = OpenAICompatibleClient(
+        configured,
+        provider_id="openai",
+        display_name="OpenAI",
+        default_base_url="https://api.openai.com/v1",
+        require_api_key=True,
+        sync_transport=transport,
+        async_transport=transport,
+    )
+    status = client.status()
+    assert status["provider"] == "openai"
+    assert status["available"] is True and status["ready"] is True
+    assert status["remote"] is True
+    assert status["models"] == ["gpt-a", "gpt-b"]
+    assert status["default_model"] == "gpt-b"
+    assert "sk-test-secret" not in json.dumps(status)
+    assert client.resolve_model(None) == "gpt-b"
+    assert client.resolve_model("gpt-a") == "gpt-a"
+    with pytest.raises(AiModelError) as exc:
+        client.resolve_model("missing")
+    assert exc.value.code == "model_not_found"
+
+    assert client.chat([{"role": "user", "content": "hi"}], "gpt-b") == "Hello"
+    assert calls[-1][2] == "Bearer sk-test-secret"
+    assert calls[-1][3] is not None and calls[-1][3]["model"] == "gpt-b"
+    assert calls[-1][3]["stream"] is False
+
+    async def collect() -> list[str]:
+        return [token async for token in client.astream_chat([{"role": "user", "content": "hi"}], "gpt-b")]
+
+    assert asyncio.run(collect()) == ["Hel", "lo"]
+    assert calls[-1][3] is not None and calls[-1][3]["stream"] is True
+
+
+def test_openai_compatible_requires_key_and_surfaces_auth_errors(settings: Settings) -> None:
+    missing = settings.model_copy(update={"ai_provider": "openai", "ai_api_key": ""})
+    client = create_ai_provider(missing)
+    status = client.status()
+    assert status["available"] is False and status["ready"] is False
+    assert "PAPERSTRUCT_AI_API_KEY" in status["error"]
+
+    def unauthorized(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "invalid API key"}})
+
+    transport = httpx.MockTransport(unauthorized)
+    configured = settings.model_copy(update={"ai_provider": "openai", "ai_api_key": "bad-key"})
+    bad = OpenAICompatibleClient(
+        configured,
+        provider_id="openai",
+        display_name="OpenAI",
+        default_base_url="https://api.openai.com/v1",
+        require_api_key=True,
+        sync_transport=transport,
+        async_transport=transport,
+    )
+    with pytest.raises(AiUnavailableError) as exc:
+        bad.chat([{"role": "user", "content": "hi"}], "gpt-a")
+    assert "authentication failed" in exc.value.message
+    assert "bad-key" not in exc.value.message
+
+
+def test_anthropic_messages_and_stream(settings: Settings) -> None:
+    calls: list[tuple[str, dict[str, Any] | None, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        calls.append((request.url.path, body, request.headers.get("x-api-key")))
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "claude-test", "type": "model"}]})
+        if request.url.path.endswith("/messages"):
+            if body and body.get("stream"):
+                events = [
+                    {"type": "message_start", "message": {"id": "m1"}},
+                    {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Bon"}},
+                    {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "jour"}},
+                    {"type": "message_stop"},
+                ]
+                body_text = "".join(
+                    f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events
+                )
+                return httpx.Response(
+                    200, text=body_text, headers={"content-type": "text/event-stream"}
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Claude answer"}],
+                },
+            )
+        return httpx.Response(404, json={"error": {"message": "not found"}})
+
+    transport = httpx.MockTransport(handler)
+    configured = settings.model_copy(update={"ai_provider": "anthropic", "ai_api_key": "anthropic-key"})
+    client = AnthropicClient(configured, sync_transport=transport, async_transport=transport)
+    status = client.status()
+    assert status["provider"] == "anthropic"
+    assert status["available"] is True and status["ready"] is True
+    assert status["models"] == ["claude-test"]
+    assert "anthropic-key" not in json.dumps(status)
+
+    messages = [
+        {"role": "system", "content": "system prompt"},
+        {"role": "user", "content": "question"},
+        {"role": "assistant", "content": "previous"},
+        {"role": "user", "content": "follow-up"},
+    ]
+    assert client.chat(messages, "claude-test") == "Claude answer"
+    method_call = next(call for call in calls if call[0].endswith("/messages"))
+    assert method_call[2] == "anthropic-key"
+    payload = method_call[1]
+    assert payload is not None
+    assert payload["system"] == "system prompt"
+    assert payload["messages"] == [
+        {"role": "user", "content": "question"},
+        {"role": "assistant", "content": "previous"},
+        {"role": "user", "content": "follow-up"},
+    ]
+    assert payload["max_tokens"] >= 1024
+
+    async def collect() -> list[str]:
+        return [token async for token in client.astream_chat(messages, "claude-test")]
+
+    assert asyncio.run(collect()) == ["Bon", "jour"]
+
+
+def test_provider_factory_presets_and_settings_aliases(settings: Settings) -> None:
+    assert Settings(ai_provider="claude").ai_provider == "anthropic"
+    assert Settings(ai_provider="openai-compatible").ai_provider == "openai_compatible"
+
+    configurations = {
+        "openrouter": ("openrouter", "https://openrouter.ai/api/v1"),
+        "opencode": ("opencode", "https://opencode.ai/inference/openai/v1"),
+        "openai_compatible": ("openai_compatible", "https://example.test/v1"),
+    }
+    for configured_name, (expected_id, base_url) in configurations.items():
+        configured = settings.model_copy(
+            update={
+                "ai_provider": configured_name,
+                "ai_api_key": "test-key",
+                "ai_base_url": base_url if configured_name == "openai_compatible" else "",
+            }
+        )
+        provider = create_ai_provider(configured)
+        assert isinstance(provider, OpenAICompatibleClient)
+        assert provider.provider_id == expected_id
+        assert provider.base_url == base_url
+        if configured_name == "opencode":
+            assert provider.models_url == "https://opencode.ai/inference/v1/models"
+        else:
+            assert provider.models_url == f"{base_url}/models"
+
+    anthropic_provider = create_ai_provider(settings.model_copy(update={"ai_provider": "anthropic"}))
+    assert isinstance(anthropic_provider, AnthropicClient)
+    ollama_provider = create_ai_provider(settings.model_copy(update={"ai_provider": "ollama"}))
+    assert isinstance(ollama_provider, OllamaClient)
+
+
+def test_review_cache_key_separates_providers() -> None:
+    doc = make_doc()
+    ollama_key = review_cache_key(doc, "shared-model", provider_id="ollama")
+    cloud_key = review_cache_key(doc, "shared-model", provider_id="openrouter")
+    assert ollama_key != cloud_key
 
 
 def test_translation_failure_is_reported(settings: Settings) -> None:

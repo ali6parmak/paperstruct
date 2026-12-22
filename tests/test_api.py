@@ -74,7 +74,8 @@ def test_health_info_models_and_request_ids(api) -> None:
     assert data["schema_version"] == "1.0"
     assert {entry["name"] for entry in data["layout_backends"]} == {"pp-doclayout-v4", "heuristic"}
     assert data["capabilities"]["ocr"] is True
-    assert data["ollama"]["available"] is False
+    assert data["ai"]["available"] is False
+    assert data["ai"]["provider"] == "ollama"
     assert data["limits"]["max_upload_mb"] >= 1
     assert data["ui_available"] is False
 
@@ -241,6 +242,93 @@ def test_auto_async_for_documents_over_sync_limit(tmp_path: Path, fixtures: Path
         finished = wait_job(client, response.json()["id"], timeout=30)
         assert finished["status"] == "succeeded"
         assert finished["result"]["page_count"] == 5
+
+
+def test_remote_provider_info_without_key(tmp_path: Path) -> None:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        cache_dir=tmp_path / "cache",
+        ai_provider="openai",
+        web_dist=tmp_path / "web",
+    )
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/api/v1/info")
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["ai"]["provider"] == "openai"
+        assert payload["ai"]["available"] is False
+        assert "PAPERSTRUCT_AI_API_KEY" in payload["ai"]["error"]
+        assert payload["capabilities"]["assistant"] is False
+
+
+def test_ai_endpoints_use_injected_provider(tmp_path: Path, fixtures: Path) -> None:
+    from paperstruct.providers import AIProvider
+
+    class FakeCloudProvider:
+        provider_id = "openai"
+        display_name = "Fake Cloud"
+        remote = True
+
+        def status(self) -> dict[str, object]:
+            return {
+                "provider": self.provider_id,
+                "provider_name": self.display_name,
+                "remote": True,
+                "available": True,
+                "ready": True,
+                "url": "https://example.test/v1",
+                "models": ["fake-model"],
+                "default_model": "fake-model",
+                "error": None,
+            }
+
+        def list_models(self) -> list[str]:
+            return ["fake-model"]
+
+        def resolve_model(self, requested: str | None = None) -> str:
+            return requested or "fake-model"
+
+        def chat(self, messages, model, **kwargs) -> str:  # type: ignore[no-untyped-def]
+            return "Document Big Centered Title [p.1]."
+
+        async def astream_chat(self, messages, model, **kwargs):  # type: ignore[no-untyped-def]
+            yield "Title "
+            yield "[p.1]."
+
+    provider: AIProvider = FakeCloudProvider()  # type: ignore[assignment]
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        cache_dir=tmp_path / "cache",
+        web_dist=tmp_path / "web",
+        page_batch_size=2,
+    )
+    with TestClient(create_app(settings, ai_provider=provider)) as client:
+        info = client.get("/api/v1/info").json()
+        assert info["ai"]["provider"] == "openai"
+        assert info["ai"]["remote"] is True
+        assert info["capabilities"]["assistant"] is True
+
+        document_id = upload(client, fixtures / "test.pdf", "test.pdf").json()["id"]
+        analyzed = client.post(f"/api/v1/documents/{document_id}/analyze", json=heuristic_body())
+        assert analyzed.status_code == 200
+
+        chat = client.post(
+            f"/api/v1/documents/{document_id}/chat",
+            json={"question": "What is the title?"},
+        )
+        assert chat.status_code == 200
+        payload = chat.json()
+        assert "Document Big Centered Title" in payload["answer"]
+        assert payload["citations"]
+
+        stream = client.post(
+            f"/api/v1/documents/{document_id}/chat/stream",
+            json={"question": "What is the title?"},
+        )
+        assert stream.status_code == 200
+        assert '"type": "token"' in stream.text
+        assert '"type": "citations"' in stream.text
+        assert '"type": "done"' in stream.text
 
 
 def test_ai_endpoints_degrade_when_ollama_unavailable(api, fixtures: Path) -> None:

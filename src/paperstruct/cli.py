@@ -422,7 +422,7 @@ def doctor_command(
     json_output: bool = typer.Option(False, "--json", help="Print machine-readable JSON."),
 ) -> None:
     """Check the local installation, cache and optional AI availability."""
-    from paperstruct.ai import OllamaClient
+    from paperstruct.providers import create_ai_provider
 
     settings = get_settings()
     checks: list[dict[str, Any]] = []
@@ -481,15 +481,19 @@ def doctor_command(
         "RapidLaTeXOCR available" if formula_installed else "optional: install with `uv sync --extra formula`",
         required=False,
     )
-    ollama_status = OllamaClient(settings).status()
-    ollama_ok = bool(ollama_status["available"] and ollama_status["default_model"])
+    ai_status = create_ai_provider(settings).status()
+    ai_ok = bool(ai_status["ready"])
+    location = ai_status.get("url") or ai_status.get("provider")
+    models_preview = ", ".join(ai_status["models"][:5])
+    if len(ai_status["models"]) > 5:
+        models_preview += f", … (+{len(ai_status['models']) - 5})"
     add(
-        "ollama (optional)",
-        ollama_ok,
+        f"ai · {ai_status['provider_name']} (optional)",
+        ai_ok,
         (
-            f"{ollama_status['url']}: {', '.join(ollama_status['models'])}"
-            if ollama_ok
-            else f"{ollama_status['url']}: {ollama_status['error']}"
+            f"{location}: {models_preview or '(no models listed)'}"
+            if ai_ok
+            else f"{location}: {ai_status['error']}"
         ),
         required=False,
     )

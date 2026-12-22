@@ -48,8 +48,8 @@
   let abortController: AbortController | null = null;
   let scrollScheduled = false;
 
-  let ollama = $derived(info?.ollama ?? null);
-  let aiReady = $derived(Boolean(ollama?.available && ollama.models.length > 0 && ollama.default_model));
+  let ai = $derived(info?.ai ?? null);
+  let aiReady = $derived(Boolean(ai?.ready));
   let prompts = $derived.by(() => {
     const list = ['Summarize this document', 'What are the key points?', 'List the tables and figures'];
     if (docTitle) list.push(`What is “${docTitle.slice(0, 48)}” about?`);
@@ -57,7 +57,7 @@
   });
 
   $effect(() => {
-    const status = ollama;
+    const status = ai;
     if (!status) return;
     if (status.default_model && (!selectedModel || !status.models.includes(selectedModel))) {
       selectedModel = status.default_model;
@@ -209,51 +209,53 @@
     <div class="head-title">
       <span class="spark"><Icon name="sparkles" size={17} /></span>
       <div>
-        <p class="kicker">Local AI · Ollama</p>
+        <p class="kicker">{ai?.remote ? 'Hosted AI' : 'Local AI'} · {ai?.provider_name ?? 'AI'}</p>
         <h3>Document assistant</h3>
       </div>
     </div>
     <div class="head-actions">
       {#if aiReady}
-        <select class="select model-select" bind:value={selectedModel} aria-label="Ollama model" title="Ollama model">
-          {#each ollama?.models ?? [] as model}
+        <select class="select model-select" bind:value={selectedModel} aria-label="AI model" title="AI model">
+          {#each ai?.models ?? [] as model}
             <option value={model}>{model}</option>
           {/each}
         </select>
       {/if}
-      <button class="icon-btn sm" onclick={() => void refreshInfo()} disabled={checkLoading} title="Refresh Ollama status" aria-label="Refresh Ollama status">
+      <button class="icon-btn sm" onclick={() => void refreshInfo()} disabled={checkLoading} title="Refresh AI status" aria-label="Refresh AI status">
         <Icon name="refresh" size={15} class={checkLoading ? 'spinner' : ''} />
       </button>
     </div>
   </div>
 
-  {#if !ollama}
+  {#if !ai}
     <div class="ai-state">
       <span class="state-icon"><Icon name="loader" size={22} class="spinner" /></span>
-      <strong>Checking local AI…</strong>
+      <strong>Checking AI status…</strong>
     </div>
   {:else if !aiReady}
     <div class="ai-state">
       <span class="state-icon"><Icon name="sparkles" size={22} /></span>
-      <strong>{ollama.available ? 'Ollama is running, but no model is installed' : 'Local AI is optional — and currently off'}</strong>
+      <strong>{ai.available ? `${ai.provider_name} is connected, but no model is available` : `${ai.provider_name} is optional — and currently off`}</strong>
       <p>
-        {#if ollama.available}
-          Chat, translation and AI review need a local Ollama model. Pull a small one to get started:
-        {:else}
-          Chat, translation and AI review run through your own Ollama instance. Nothing is sent to the cloud.
-        {/if}
+        {ai.error ?? 'Check the configured provider, API key and model to enable chat, translation and AI review.'}
       </p>
-      {#if !ollama.available}
-        <label class="cmd-label">Start Ollama</label>
-        <code class="cmd">ollama serve</code>
+      {#if !ai.remote}
+        {#if !ai.available}
+          <label class="cmd-label">Start Ollama</label>
+          <code class="cmd">ollama serve</code>
+        {/if}
+        <label class="cmd-label">Pull a model</label>
+        <code class="cmd">ollama pull llama3.2</code>
+      {:else}
+        <label class="cmd-label">Server configuration</label>
+        <code class="cmd">PAPERSTRUCT_AI_PROVIDER={ai.provider}</code>
+        <code class="cmd">PAPERSTRUCT_AI_MODEL=&lt;model&gt;</code>
       {/if}
-      <label class="cmd-label">Pull a model</label>
-      <code class="cmd">ollama pull llama3.2</code>
       <button class="btn btn-sm" onclick={() => void refreshInfo()} disabled={checkLoading}>
         <Icon name="refresh" size={14} class={checkLoading ? 'spinner' : ''} /> Check again
       </button>
       <p class="state-foot">
-        Server URL: <code>{ollama.url}</code>{#if ollama.error && ollama.available}<br />{ollama.error}{/if}
+        Provider: <code>{ai.url || ai.provider_name}</code>{#if ai.error}<br />{ai.error}{/if}
       </p>
     </div>
   {:else}
@@ -262,7 +264,13 @@
         <Icon name="wand" size={14} class={reviewLoading ? 'spinner' : ''} />
         {reviewLoading ? 'Reviewing…' : 'AI review'}
       </button>
-      <span class="tools-hint">Opt-in suggestions; your document stays canonical.</span>
+      <span class="tools-hint">
+        {#if ai.remote}
+          Retrieved context is sent to {ai.provider_name}; document stays canonical.
+        {:else}
+          Opt-in suggestions; your document stays canonical.
+        {/if}
+      </span>
       {#if messages.length > 0}
         <button class="clear-btn" onclick={clearChat} disabled={sending}>Clear chat</button>
       {/if}
