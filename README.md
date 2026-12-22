@@ -3,6 +3,7 @@
 [![CI](https://github.com/ali6parmak/paperstruct/actions/workflows/ci.yml/badge.svg)](https://github.com/ali6parmak/paperstruct/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776ab.svg)](pyproject.toml)
+[![Docker Hub](https://img.shields.io/docker/v/ali6parmak/paperstruct?label=docker%20hub&sort=semver)](https://hub.docker.com/r/ali6parmak/paperstruct)
 
 **Turn any PDF into structured, readable content.**
 
@@ -46,7 +47,7 @@ uv sync
 uv run paperstruct serve
 ```
 
-Open **http://127.0.0.1:8000** for the UI and **http://127.0.0.1:8000/docs** for the OpenAPI docs.
+Open **http://127.0.0.1:8763** for the UI and **http://127.0.0.1:8763/docs** for the OpenAPI docs.
 
 - On first neural analysis Paperstruct downloads the 153 MB PP-DocLayoutV4 ONNX model to `~/.cache/paperstruct/models` and verifies its SHA-256. Later runs are offline.
 - On a clean CPU machine a page takes roughly 2–4 seconds; with GPU ONNX Runtime it uses CUDA automatically.
@@ -72,8 +73,14 @@ uv run paperstruct doctor          # reports the active ONNX providers
 ### Docker
 
 ```bash
+# Published image (models download lazily into the cache volume)
+docker run --rm -p 8763:8763 \
+  -v paperstruct-data:/data -v paperstruct-cache:/cache \
+  ali6parmak/paperstruct:latest
+
+# Or build and run the full stack locally
 docker compose up --build
-# API + UI: http://127.0.0.1:8000  ·  data/cache in named volumes
+# API + UI: http://127.0.0.1:8763  ·  data/cache in named volumes
 ```
 
 Optional local AI with Ollama in the same stack:
@@ -114,7 +121,7 @@ uv run paperstruct models download pp-doclayout-v4
 uv run paperstruct models download table-model
 uv run paperstruct doctor
 uv run paperstruct mcp                  # local stdio server for MCP AI clients
-uv run paperstruct serve --host 0.0.0.0 --port 8000
+uv run paperstruct serve --host 0.0.0.0 --port 8763
 ```
 
 Exit codes: `0` success, `1` operational/API failure, `2` invalid option or input. `--json` output is pure JSON on stdout; human progress goes to stderr.
@@ -202,44 +209,44 @@ All endpoints live under `/api/v1`; interactive OpenAPI docs are at `/docs`.
 
 ```bash
 # 1. Upload — returns a document record (id, filename, page_count, status)
-curl -sS -F "file=@examples/sample.pdf" http://127.0.0.1:8000/api/v1/documents
+curl -sS -F "file=@examples/sample.pdf" http://127.0.0.1:8763/api/v1/documents
 
 ID=...   # id from the response
 
 # 2a. Analyse synchronously → canonical Document JSON (small docs)
-curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/analyze" \
+curl -sS -X POST "http://127.0.0.1:8763/api/v1/documents/$ID/analyze" \
   -H "Content-Type: application/json" \
   -d '{"layout":"pp-doclayout-v4","ocr":"auto","ocr_lang":"auto","tables":true,"table_model":"auto","formulas":true}' \
   -o sample.json
 
 # 2b. Or request a background job (also automatic above the sync page limit) → 202 Job
-curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/analyze?async=true" \
+curl -sS -X POST "http://127.0.0.1:8763/api/v1/documents/$ID/analyze?async=true" \
   -H "Content-Type: application/json" -d '{"ocr":"auto","formulas":false}'
-curl -sS "http://127.0.0.1:8000/api/v1/jobs/$JOB_ID"       # status, progress, stage, result
+curl -sS "http://127.0.0.1:8763/api/v1/jobs/$JOB_ID"       # status, progress, stage, result
 
 # 3. Inspect / edit
-curl -sS "http://127.0.0.1:8000/api/v1/documents/$ID" -o doc.json
-curl -sS -X PUT "http://127.0.0.1:8000/api/v1/documents/$ID" \
+curl -sS "http://127.0.0.1:8763/api/v1/documents/$ID" -o doc.json
+curl -sS -X PUT "http://127.0.0.1:8763/api/v1/documents/$ID" \
   -H "Content-Type: application/json" --data-binary @doc.json
 
 # 4. Export — returns the file with the right media type and Content-Disposition
-curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/convert" \
+curl -sS -X POST "http://127.0.0.1:8763/api/v1/documents/$ID/convert" \
   -H "Content-Type: application/json" -d '{"format":"markdown","toc":true}' -o sample.md
-curl -sS "http://127.0.0.1:8000/api/v1/documents/$ID/pages/1/image?dpi=144" -o page1.jpg
+curl -sS "http://127.0.0.1:8763/api/v1/documents/$ID/pages/1/image?dpi=144" -o page1.jpg
 
 # 5. OCR job → downloadable searchable PDF
-curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/ocr" \
+curl -sS -X POST "http://127.0.0.1:8763/api/v1/documents/$ID/ocr" \
   -H "Content-Type: application/json" -d '{"lang":"en"}'
-curl -sS "http://127.0.0.1:8000/api/v1/jobs/$JOB_ID/artifact" -o sample-ocr.pdf
+curl -sS "http://127.0.0.1:8763/api/v1/jobs/$JOB_ID/artifact" -o sample-ocr.pdf
 
 # 6. Optional AI (Ollama by default, or a configured hosted provider)
-curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/chat" \
+curl -sS -X POST "http://127.0.0.1:8763/api/v1/documents/$ID/chat" \
   -H "Content-Type: application/json" -d '{"question":"What is this document about?"}'
-curl -sS -N -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/chat/stream" \
+curl -sS -N -X POST "http://127.0.0.1:8763/api/v1/documents/$ID/chat/stream" \
   -H "Content-Type: application/json" -d '{"question":"Summarise the key points"}'   # SSE
-curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/translate" \
+curl -sS -X POST "http://127.0.0.1:8763/api/v1/documents/$ID/translate" \
   -H "Content-Type: application/json" -d '{"target_lang":"fr"}'
-curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/ai/review" -d '{}'
+curl -sS -X POST "http://127.0.0.1:8763/api/v1/documents/$ID/ai/review" -d '{}'
 ```
 
 Other useful endpoints: `GET /health`, `GET /info` (capabilities, ONNX providers, configured AI provider status), `GET /models`, `GET /documents`, `GET /documents/{id}/pdf`, `GET /documents/{id}/translations`, `GET /documents/{id}/translations/{translation_id}`, `GET /jobs`, `POST /jobs/{id}/cancel`, `DELETE /documents/{id}`.
@@ -442,7 +449,7 @@ cd frontend
 npm install
 npm run check
 npm run build                       # writes src/paperstruct/web/dist
-npm run dev                         # Vite dev server on :5173, proxies /api to :8000
+npm run dev                         # Vite dev server on :5173, proxies /api to :8763
 ```
 
 Slow tests require the layout model cache (or network access on the first run). Fixtures under `tests/fixtures/` come from the public HURIDOCS `pdf-document-layout-analysis` test set; they are small sample PDFs used only for regression tests.

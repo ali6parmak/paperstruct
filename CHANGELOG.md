@@ -23,4 +23,8 @@ All notable changes to Paperstruct are documented here. The format follows
 - CPU-first ONNX execution with automatic CUDA selection when `onnxruntime-gpu` is available; lazy model loading and per-instance state.
 - Docker/Compose setups, CI checks, release workflow for PyPI/GHCR/Docker Hub, benchmark harness with golden fixtures and screenshot/decision documentation.
 
+### Changed
+
+- Default local API/UI port is now `8763` instead of `8000` (override with `--port` or the Compose port mapping).
+
 [0.1.0]: https://github.com/ali6parmak/paperstruct/releases/tag/v0.1.0

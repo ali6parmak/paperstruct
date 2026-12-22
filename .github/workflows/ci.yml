@@ -125,7 +125,7 @@ jobs:
         run: docker build -t paperstruct:ci .
       - name: Smoke test API and bundled UI
         run: |
-          docker run -d --rm --name paperstruct-ci -p 18000:8000 paperstruct:ci
+          docker run -d --rm --name paperstruct-ci -p 18000:8763 paperstruct:ci
           trap 'docker logs paperstruct-ci || true; docker rm -f paperstruct-ci || true' EXIT
           for attempt in $(seq 1 40); do
             if curl -fsS http://127.0.0.1:18000/api/v1/health >/dev/null; then

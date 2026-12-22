@@ -583,7 +583,7 @@ def mcp_command() -> None:
 @app.command("serve")
 def serve_command(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host (use 0.0.0.0 in containers)."),
-    port: int = typer.Option(8000, "--port", help="Bind port."),
+    port: int = typer.Option(8763, "--port", help="Bind port."),
     reload: bool = typer.Option(False, "--reload", help="Auto-reload for development."),
     log_level: str | None = typer.Option(None, "--log-level", help="Logging level (default from PAPERSTRUCT_LOG_LEVEL)."),
 ) -> None:
