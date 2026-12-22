@@ -51,6 +51,8 @@ def _handle_analyze(ctx: JobContext) -> HandlerResult:
         progress=ctx.progress,
     )
     saved = ctx.storage.save_analysis(document, options=options.model_dump(mode="json"))
+    for page in saved.pages:
+        page.image = f"/api/v1/documents/{saved.id}/pages/{page.number}/image"
     return saved.model_dump(mode="json"), None
 
 

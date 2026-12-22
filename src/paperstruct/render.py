@@ -18,7 +18,7 @@ def render_page(path: str | Path, page_number: int, *, dpi: int = 144) -> Image.
             raise IndexError(f"page {page_number} out of range 1..{len(pdf)}")
         page = pdf[page_number - 1]
         try:
-            bitmap = page.render(scale=dpi / 72.0)
+            bitmap = page.render(scale=dpi / 72.0)  # pyright: ignore[reportArgumentType]
             try:
                 return bitmap.to_pil().convert("RGB")
             finally:

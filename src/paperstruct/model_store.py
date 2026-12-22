@@ -100,7 +100,9 @@ def list_models(settings: Settings) -> list[ModelInfo]:
     ocr_dir = Path(__import__("rapidocr").__file__).parent / "models"
     ocr_size = sum(p.stat().st_size for p in ocr_dir.glob("*") if p.is_file()) if ocr_dir.exists() else 0
     try:
-        from rapidocr import __version__ as rapidocr_version
+        from importlib.metadata import version as package_version
+
+        rapidocr_version = package_version("rapidocr")
     except Exception:
         rapidocr_version = "installed"
     try:

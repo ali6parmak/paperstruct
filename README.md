@@ -1,5 +1,369 @@
 # Paperstruct
 
-Turn any PDF into structured, readable content.
+**Turn any PDF into structured, readable content.**
 
-> Work in progress — see `docs/DECISIONS.md` and `README.md` for the planned stack and usage.
+Paperstruct is a self-hostable document understanding service: a Python library, CLI, REST API and browser workspace that finds page layout, reading order, text, tables and formulas, lets you correct the result visually, and exports clean Markdown, HTML, JSON or a complete zip. It runs locally on CPU out of the box, uses CUDA automatically when available, and treats AI as an optional layer — never a requirement.
+
+<p align="center">
+  <img src="docs/screenshots/workspace-inspect.png" alt="Paperstruct workspace with PDF overlay, region inspector and typography" width="920">
+</p>
+
+<p align="center"><sub>PDF.js viewer + colour-coded layout overlay · inspect, edit and export — all from one local server.</sub></p>
+
+## What it does
+
+| | |
+|---|---|
+| **Accurate layout** | PP-DocLayoutV4 ONNX detects 25 layout classes in PDF points and returns model-native reading order. Every region is editable in the browser. |
+| **Clean content** | Real word-level text extraction, paragraph reflow, CJK spacing, dehyphenation, links, table HTML, LaTeX formulas and heading hierarchy. |
+| **Scans become text** | RapidOCR (PP-OCRv5 ONNX) runs automatically on pages without a text layer and produces searchable PDFs with an invisible text layer. |
+| **Predictable exports** | Markdown, standalone HTML, canonical JSON (`schema_version: "1.0"`) and a deterministic zip with `_pictures/`. Conversion works from stored segments without re-analysing. |
+| **A real workspace** | Drag-and-drop upload, job progress, page overlay viewer, type filters, move/resize/draw/relabel/delete regions, reading-order editing, live HTML preview, document library and exports. |
+| **Optional local AI** | Ollama integration for document-grounded chat with clickable citations, structure-preserving translation, and opt-in AI review suggestions. Clearly disabled when Ollama is not running. |
+| **Boring operations** | Lazy model loading, models cached under `~/.cache/paperstruct`, per-request temp dirs, SQLite-backed jobs, concurrency-safe state, actionable JSON errors, no Redis or vector database. |
+
+<p align="center">
+  <img src="docs/screenshots/landing.png" alt="Paperstruct landing page" width="44%"> <img src="docs/screenshots/preview.png" alt="Side-by-side PDF and rendered HTML preview" width="44%">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/assistant.png" alt="Document assistant with grounded citations" width="44%"> <img src="docs/screenshots/library.png" alt="Document library with recent uploads" width="44%">
+</p>
+
+## Quickstart
+
+Requirements: **Python 3.11 or 3.12** and [uv](https://docs.astral.sh/uv/). A built web UI is included in the package, so Node is only needed if you change the frontend.
+
+```bash
+git clone https://github.com/ali6parmak/paperstruct.git
+cd paperstruct
+uv sync
+uv run paperstruct serve
+```
+
+Open **http://127.0.0.1:8000** for the UI and **http://127.0.0.1:8000/docs** for the OpenAPI docs.
+
+- On first neural analysis Paperstruct downloads the 153 MB PP-DocLayoutV4 ONNX model to `~/.cache/paperstruct/models` and verifies its SHA-256. Later runs are offline.
+- On a clean CPU machine a page takes roughly 2–4 seconds; with GPU ONNX Runtime it uses CUDA automatically.
+- Try the bundled sample: `examples/sample.pdf` (or `examples/table.pdf`).
+
+### Optional extras
+
+```bash
+# LaTeX recognition for formula regions (~171 MB ONNX models cached on first formula crop)
+uv sync --extra formula
+
+# CUDA inference (replace the CPU runtime; don't install both wheels)
+uv pip uninstall onnxruntime && uv pip install "onnxruntime-gpu>=1.20,<2"
+uv run paperstruct doctor          # reports the active ONNX providers
+```
+
+### Docker
+
+```bash
+docker compose up --build
+# API + UI: http://127.0.0.1:8000  ·  data/cache in named volumes
+```
+
+Optional local AI with Ollama in the same stack:
+
+```bash
+docker compose --profile ai up --build -d
+docker compose exec ollama ollama pull llama3.2
+```
+
+GPU inference (requires NVIDIA Container Toolkit):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+```
+
+Models are never baked into the image; they live in the `/cache` volume. The image includes the formula extra by default (its models still download lazily); pass `--build-arg INSTALL_FORMULA=0` to drop it. The `ai` profile is optional and its absence degrades cleanly.
+
+## CLI
+
+```bash
+# Analyse and inspect
+uv run paperstruct analyze examples/sample.pdf -o sample.json
+uv run paperstruct analyze examples/sample.pdf --json > sample.json
+uv run paperstruct analyze examples/sample.pdf --layout heuristic --ocr never --no-formulas   # no model download
+
+# Convert a PDF, or re-use stored segments without re-analysing
+uv run paperstruct convert examples/sample.pdf -f markdown -o out/ --toc
+uv run paperstruct convert sample.json --pdf examples/sample.pdf -f html -o out.html --embed-images
+uv run paperstruct convert examples/table.pdf -f zip -o table.zip
+
+# OCR a scan and write a searchable PDF
+uv run paperstruct ocr examples/sample.pdf --lang en -o sample-ocr.pdf --json lines.json
+
+# Operations
+uv run paperstruct models list
+uv run paperstruct models download pp-doclayout-v4
+uv run paperstruct doctor
+uv run paperstruct serve --host 0.0.0.0 --port 8000
+```
+
+Exit codes: `0` success, `1` operational/API failure, `2` invalid option or input. `--json` output is pure JSON on stdout; human progress goes to stderr.
+
+## Python library
+
+```python
+from paperstruct import AnalyzeOptions, ConvertOptions, analyze_pdf, convert_document
+
+doc = analyze_pdf(
+    "examples/sample.pdf",
+    AnalyzeOptions(layout="pp-doclayout-v4", ocr="auto", ocr_lang="en"),
+)
+print(doc.title, doc.page_count)
+for segment in doc.pages[0].segments:
+    print(segment.reading_order, segment.type.value, segment.text[:60])
+
+markdown = convert_document(doc, ConvertOptions(format="markdown", toc=True))
+print(markdown.content)
+```
+
+`analyze_pdf` accepts a path or `bytes`; `convert_pdf` does both stages in one call. The document schema is versioned (`SCHEMA_VERSION = "1.0"`) and round-trips through JSON.
+
+## REST API
+
+All endpoints live under `/api/v1`; interactive OpenAPI docs are at `/docs`.
+
+```bash
+# 1. Upload — returns a document record (id, filename, page_count, status)
+curl -sS -F "file=@examples/sample.pdf" http://127.0.0.1:8000/api/v1/documents
+
+ID=...   # id from the response
+
+# 2a. Analyse synchronously → canonical Document JSON (small docs)
+curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/analyze" \
+  -H "Content-Type: application/json" \
+  -d '{"layout":"pp-doclayout-v4","ocr":"auto","ocr_lang":"auto","tables":true,"formulas":true}' \
+  -o sample.json
+
+# 2b. Or request a background job (also automatic above the sync page limit) → 202 Job
+curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/analyze?async=true" \
+  -H "Content-Type: application/json" -d '{"ocr":"auto","formulas":false}'
+curl -sS "http://127.0.0.1:8000/api/v1/jobs/$JOB_ID"       # status, progress, stage, result
+
+# 3. Inspect / edit
+curl -sS "http://127.0.0.1:8000/api/v1/documents/$ID" -o doc.json
+curl -sS -X PUT "http://127.0.0.1:8000/api/v1/documents/$ID" \
+  -H "Content-Type: application/json" --data-binary @doc.json
+
+# 4. Export — returns the file with the right media type and Content-Disposition
+curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/convert" \
+  -H "Content-Type: application/json" -d '{"format":"markdown","toc":true}' -o sample.md
+curl -sS "http://127.0.0.1:8000/api/v1/documents/$ID/pages/1/image?dpi=144" -o page1.jpg
+
+# 5. OCR job → downloadable searchable PDF
+curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/ocr" \
+  -H "Content-Type: application/json" -d '{"lang":"en"}'
+curl -sS "http://127.0.0.1:8000/api/v1/jobs/$JOB_ID/artifact" -o sample-ocr.pdf
+
+# 6. Optional AI (needs Ollama)
+curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/chat" \
+  -H "Content-Type: application/json" -d '{"question":"What is this document about?"}'
+curl -sS -N -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/chat/stream" \
+  -H "Content-Type: application/json" -d '{"question":"Summarise the key points"}'   # SSE
+curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/translate" \
+  -H "Content-Type: application/json" -d '{"target_lang":"fr"}'
+curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/ai/review" -d '{}'
+```
+
+Other useful endpoints: `GET /health`, `GET /info` (capabilities, ONNX providers, Ollama status), `GET /models`, `GET /documents`, `GET /documents/{id}/pdf`, `GET /jobs`, `POST /jobs/{id}/cancel`, `DELETE /documents/{id}`.
+
+**Response shapes are explicit.** Analyse returns a canonical `Document` when synchronous, or `202` + a `Job` when asynchronous or above `PAPERSTRUCT_SYNC_PAGE_LIMIT`. A job always carries `status`, `progress`, `stage`, `message`, `result`, `error` and optional `artifact_url`. `GET /documents/{id}` returns the canonical document with page image URLs; every page image is also available on demand.
+
+**Errors** use one envelope and an `X-Request-ID` header:
+
+```json
+{
+  "error": {"code": "invalid_pdf", "message": "File is not a PDF (missing %PDF- header).", "detail": null},
+  "request_id": "3f9c1a2b7d4e"
+}
+```
+
+Codes include `invalid_pdf`, `file_too_large`, `too_many_pages`, `document_not_found`, `document_not_analyzed`, `validation_error`, `model_unavailable`, `ocr_unavailable`, `invalid_language`, `ai_unavailable`, `model_not_found`, `ai_timeout`, `internal_error`.
+
+## Web workspace
+
+- **Drop zone / library** — drag any PDF in, watch upload and analysis stages, reopen recent documents with thumbnails, delete with confirmation.
+- **Overlay viewer** — PDF.js canvas with colour-coded region boxes, per-type visibility chips, hover details (type, reading order, confidence, text source) and page/zoom/fit controls.
+- **Edit mode** — drag boxes to move, eight resize handles, numeric bounding-box fields, draw new regions, relabel, edit text/table HTML/LaTeX, reorder reading order, delete. Changes stay local until **Save** (or export, which saves first).
+- **Inspector** — reading-order list per page, segment counts and filters, confidence, source, text source, links count.
+- **Preview** — server-rendered HTML export in a sandboxed iframe, side by side with the PDF; opening it saves pending edits.
+- **Export** — Markdown, HTML, JSON or complete zip, optional table of contents; downloads use server-generated filenames.
+- **Options** — choose layout backend, OCR mode/language, tables/formulas; re-analyse; run OCR and download the searchable PDF; translate and preview Markdown/HTML.
+- **Assistant** — when Ollama is available: streaming chat grounded in segments, citations that jump to the page and highlight the region, AI review suggestions with optional text apply, and clear unavailable states with copy-paste setup commands.
+
+Keyboard shortcuts: `E` edit mode · `N` draw region · `Esc` cancel/deselect · `Delete`/`Backspace` delete selected (edit mode) · `←`/`→` or `PageUp`/`PageDown` pages · `Ctrl/⌘+S` save.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    PDF[PDF upload] --> ING[Ingest<br/>pdfplumber + pypdf]
+    ING --> OCR{OCR needed?<br/>auto / always}
+    OCR -->|RapidOCR| WORK
+    OCR -->|digital text| WORK[Working pages]
+    WORK --> LAYOUT[Layout backend<br/>PP-DocLayoutV4 ONNX or heuristic]
+    LAYOUT --> POST[Postprocess<br/>word assignment · tables · links · headings]
+    POST --> FORM[Optional formula crops<br/>RapidLaTeXOCR]
+    FORM --> DOC[(Canonical Document v1.0<br/>JSON in SQLite + source PDF)]
+    DOC --> CONV[Converters<br/>Markdown / HTML / JSON / zip]
+    DOC --> RAG[Lexical retrieval<br/>chunks + citations]
+    RAG --> AI[Optional Ollama<br/>chat · translate · review]
+    DOC --> UI[Svelte workspace<br/>PDF.js + editable overlay]
+    CONV --> UI
+    AI --> UI
+```
+
+The pipeline is pure and composable (`ingest_pdf → layout backend → build_page → Document`), with one model registry and one converter layer shared by the CLI, library, API and worker. Nothing loads a model at import time; all state is per-instance/per-request.
+
+| Module | Responsibility |
+|---|---|
+| `src/paperstruct/schema.py` | Canonical Pydantic models, validation, `AnalyzeOptions`, `ConvertOptions` |
+| `src/paperstruct/ingest.py` | PDF validation, word boxes/styles, tables, links, outline, metadata, rotation |
+| `src/paperstruct/layout.py` | `PPDocLayoutV4Backend` (ONNX, batch-1) + `HeuristicBackend`; shared `LayoutBackend` protocol |
+| `src/paperstruct/postprocess.py` | Word→segment assignment, orphan text preservation, table matching, levels/title promotion |
+| `src/paperstruct/text.py` | Line grouping, CJK-aware spacing, paragraph breaks, dehyphenation, link spans |
+| `src/paperstruct/ocr.py` | Explicit language routing, RapidOCR cache, searchable PDF text overlay |
+| `src/paperstruct/formulas.py` | Optional RapidLaTeXOCR models, cache/checksum, LaTeX crop recognition |
+| `src/paperstruct/convert.py` | Markdown/HTML/JSON/zip rendering, sanitisation, image crops, TOC, link anchors |
+| `src/paperstruct/ai.py` | Ollama client (sync/stream), retrieval, chat, translation, review |
+| `src/paperstruct/storage.py` / `jobs.py` | SQLite documents/jobs/cache, persistent worker thread, built-in job handlers |
+| `src/paperstruct/api.py` / `cli.py` | FastAPI app factory, error/request-id middleware, Typer CLI |
+| `frontend/` | Svelte 5 + Vite + TypeScript + pdf.js; builds into `src/paperstruct/web/dist` |
+
+### Canonical document
+
+Coordinates are **PDF points (1/72 inch)** with a **top-left origin in visual page orientation**; `Page.width`/`height` are visual dimensions. Reading order is zero-based within each page. Segment ids are stable (`p1-s3`) and unique across the document.
+
+```json
+{
+  "schema_version": "1.0",
+  "id": "07696ab583924f7e9db7391ff0da8f34",
+  "filename": "sample.pdf",
+  "title": "Document Big Centered Title",
+  "page_count": 1,
+  "metadata": {"pdf": {"producer": "Skia/PDF m117"}},
+  "toc": [],
+  "pages": [{
+    "number": 1, "width": 612.0, "height": 792.0, "rotation": 0,
+    "image": "/api/v1/documents/0769.../pages/1/image", "ocr_used": false,
+    "segments": [{
+      "id": "p1-s0", "page": 1, "type": "title",
+      "bbox": {"x0": 181.8, "y0": 73.1, "x1": 430.9, "y1": 94.3},
+      "text": "Document Big Centered Title",
+      "html": null, "latex": null,
+      "reading_order": 0, "confidence": 0.71,
+      "source": "pp-doclayout-v4", "raw_label": "paragraph_title",
+      "text_source": "pdf", "level": 1, "links": []
+    }]
+  }],
+  "analysis": {
+    "backend": "pp-doclayout-v4", "model": "omnidoc/PP-DocLayoutV4/PP-DocLayoutV4.onnx",
+    "device": "onnxruntime 1.32.0 CPUExecutionProvider", "duration_ms": 3100,
+    "ocr_pages": [], "warnings": []
+  }
+}
+```
+
+Table segments carry sanitised HTML in `html`; formula segments carry LaTeX in `latex`; links are span offsets into `text` (`start`, `end`, `uri` or `target_page`). Computed `page_count` and `title` are included for consumers and ignored on `PUT`.
+
+## Model and stack decisions
+
+Full research notes and rejected alternatives are in [`docs/DECISIONS.md`](docs/DECISIONS.md). Short version:
+
+- **Layout: PP-DocLayoutV4 ONNX** (Apache-2.0 export wrapper; model subject to PaddlePaddle model terms) — 25 classes, four-point boxes and model-native reading order in one 153 MB file. No Detectron2, Hydra or PyTorch required. Its ONNX graph is strictly batch-1; the backend processes pages one at a time and repairs obvious vertical reading-order inversions.
+- **PDF plumbing: pdfplumber + pypdf + pypdfium2** (MIT/BSD/Apache-2.0) — real word boxes, grid tables, link annotations, outline, rendering. Avoids PyMuPDF's AGPL license.
+- **OCR: RapidOCR 3.10 + PP-OCRv5 ONNX** (Apache-2.0) — pip-installable, CPU/GPU, explicit ISO→route mapping (`fr/de/es/… → latin`, `ko → korean`, `ja → japan`, `ru → cyrillic`, `zh-TW → chinese_cht`). No Tesseract codes sent to the wrong engine.
+- **Formulas: optional RapidLaTeXOCR ONNX** — keeps default install lean; only downloads when a formula region is recognised after `--extra formula`.
+- **Tables: pdfplumber grid detection** — ruled digital tables become HTML with empty border rows/columns removed and false positives from aligned text rejected. Scanned tables keep OCR text and can be edited manually.
+- **AI: direct Ollama HTTP calls** — no SDK, local-first, lexical BM25-style retrieval over structured segments, no vector database. When Ollama is down, `/info` says so and AI endpoints return `503 ai_unavailable` with setup instructions.
+- **Frontend: Svelte 5 + Vite + pdf.js** — no component framework; built assets committed so `uv sync && uv run paperstruct serve` is enough.
+
+## Benchmarks
+
+The repository includes a regression/evaluation harness on real fixture PDFs: `benchmarks/evaluate.py` with hand-curated golden cases in `benchmarks/golden/cases.json`. It checks required/forbidden segment types, region recall (type + IoU ≥ 0.5 + text substring), text retention versus the PDF text layer, reading-order term sequence, table cell F1, formula LaTeX presence, Markdown assertions, latency and peak RSS.
+
+```bash
+uv run python benchmarks/evaluate.py --layout pp-doclayout-v4 --json benchmarks/results/pp-doclayout-v4.json
+uv run python benchmarks/evaluate.py --layout heuristic --json benchmarks/results/heuristic.json
+```
+
+Measured on 2026-12-22: 28 logical cores, x86-64, ONNX Runtime 1.32 CPU (8 intra-op threads), formula extra installed, fixture set (8 cases, 15 pages, including OCR case):
+
+| Metric | PP-DocLayoutV4 (default) | Heuristic offline fallback |
+|---|---:|---:|
+| Golden cases passed | **8 / 8** | 3 / 8 |
+| Aggregate pipeline time | 32.1 s · **2.12 s/page** | 1.4 s · **79 ms/page** |
+| Layout-only warm inference | **1.73–1.97 s/page** (inference + pre/post, warm session, 6 pages) | — |
+| Peak RSS (whole benchmark process) | ~1.32 GB (layout + OCR + formula models) | ~0.71 GB |
+| Mean text retention | **1.000** | 1.000 |
+| Reading-order term accuracy | **1.000** | 1.000 |
+| Golden region recall (10 regions, 4 fixtures) | **1.000** | 0.300 |
+| Markdown checks | **24 / 24** | 19 / 23 |
+| Table cell F1 (`table.pdf`) | **1.000** | 1.000 |
+
+Notes: the fixture set is deliberately small and hand-annotated as a regression guard; these are not DocLayNet mAP claims. The heuristic backend is an explicitly selected offline/no-download mode, not a silent quality downgrade. Third-party (OmniDocStructBench, Nov 2026) numbers for PP-DocLayoutV4 were 85.0% translation-ready on OmniDocBench and 82.1% on DocLayNet with 90.4% pages in reading order; GPU throughput depends on the installed ONNX Runtime build. Time includes the first-run files only when cold; the measured run reused cached weights.
+
+## Configuration
+
+Environment variables use the `PAPERSTRUCT_` prefix (or a local `.env`):
+
+| Variable | Default | Notes |
+|---|---|---|
+| `PAPERSTRUCT_DATA_DIR` | `~/.local/share/paperstruct` | SQLite DB, uploaded PDFs, job artifacts, temp dirs |
+| `PAPERSTRUCT_CACHE_DIR` | `~/.cache/paperstruct` | Layout/formula model cache and OCR models |
+| `PAPERSTRUCT_DEVICE` | `auto` | `auto` uses CUDA when ONNX Runtime exposes it; or `cpu` / `cuda` |
+| `PAPERSTRUCT_ONNX_THREADS` | auto (≤8) | Intra-op threads for layout inference; `0` = auto |
+| `PAPERSTRUCT_LAYOUT_DPI` | `150` | Page render resolution for layout detection |
+| `PAPERSTRUCT_OCR_DPI` | `200` | Page render resolution for OCR |
+| `PAPERSTRUCT_PAGE_BATCH_SIZE` | `4` | Pages rendered per batch (layout inference itself is batch-1) |
+| `PAPERSTRUCT_LAYOUT_CONFIDENCE` | `0.5` | Detection score threshold |
+| `PAPERSTRUCT_MAX_UPLOAD_MB` | `100` | Upload limit; rejected with `413 file_too_large` |
+| `PAPERSTRUCT_MAX_PAGES` | `500` | Page limit; rejected with `422 too_many_pages` |
+| `PAPERSTRUCT_SYNC_PAGE_LIMIT` | `12` | Above this, analyze automatically returns a `202` job |
+| `PAPERSTRUCT_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama base URL (Compose uses `http://ollama:11434`) |
+| `PAPERSTRUCT_OLLAMA_MODEL` | empty (auto first model) | Default Ollama model; API can select another installed model |
+| `PAPERSTRUCT_OLLAMA_TIMEOUT` | `180` | Read timeout in seconds |
+| `PAPERSTRUCT_LOG_LEVEL` | `INFO` | `serve --log-level` overrides |
+| `PAPERSTRUCT_WEB_DIST` | bundled `web/dist` | Override static UI directory |
+
+Limits are also reported by `GET /api/v1/info`.
+
+## Development
+
+```bash
+uv sync
+uv run ruff check src tests benchmarks
+uv run pyright
+uv run pytest                       # fast unit + API tests (71)
+uv run pytest -m slow               # model, OCR and neural API integration tests (8)
+uv run python benchmarks/evaluate.py --layout pp-doclayout-v4
+
+cd frontend
+npm install
+npm run check
+npm run build                       # writes src/paperstruct/web/dist
+npm run dev                         # Vite dev server on :5173, proxies /api to :8000
+```
+
+Slow tests require the layout model cache (or network access on the first run). Fixtures under `tests/fixtures/` come from the public HURIDOCS `pdf-document-layout-analysis` test set; they are small sample PDFs used only for regression tests.
+
+## Honest limits
+
+- **Layout is one page at a time.** The exported PP-DocLayoutV4 graph is batch-1; rendering/OCR are batched around it. CPU inference is ~2 s/page; expect GPU to help substantially with `onnxruntime-gpu`.
+- **Table structure is for ruled/digital tables.** Scanned or borderless complex tables are not structurally reconstructed; their text is available through OCR and can be edited manually.
+- **Formula LaTeX needs the `formula` extra.** Quality is model-limited (see `formula_display` fixture); inline formula segments are recognised individually. Formula boxes with no text and no LaTeX are dropped.
+- **OCR language routing is explicit.** `auto` uses the PP-OCRv5 Chinese/English/Japanese route; choose `en`, `fr`, `de`, `ko`, `ja`, `ar`, `ru`, etc. for other scans. `ocr: "always"` still prefers a good digital text layer unless OCR produces >1.2× more characters on that page. Rotated pages are rasterised at 150 DPI when building a searchable PDF.
+- **Translation protects structure but simplifies tables.** Headings, paragraphs, list items, captions, footnotes and table cell text are translated; formula, code, images and table markup stay intact. Link spans are cleared on translated segments because offsets change. Translated previews are in the job result and modal; they are not written back over the canonical document.
+- **Chat retrieval is lexical.** BM25-style scoring over segment chunks (English + CJK unigrams/bigrams), no embeddings. Good for targeted questions and citations; not a substitute for a full RAG stack. The assistant refuses when the model/endpoint is unavailable.
+- **Single worker per process.** Jobs are persistent in SQLite and recovered after restart, but there is no distributed queue. Run one API process per data directory.
+- **No Office/EPUB input**, no OCR for vertical-script legacy models beyond PP-OCR routes, no digitisation of handwritten math.
+- **Page furniture** (`page_header`/`page_footer`) is kept in JSON but omitted from Markdown/HTML by default; JSON always contains every segment.
+
+## License
+
+Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) for third-party software and model attributions. PP-DocLayoutV4 is a PaddlePaddle-team model; the ONNX files are redistributed subject to its model terms. RapidOCR, PP-OCR, RapidLaTeXOCR, pdfplumber, pypdf, pypdfium2, reportlab, Svelte, Vite and pdf.js retain their own licenses.

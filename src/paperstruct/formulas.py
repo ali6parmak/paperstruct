@@ -45,7 +45,9 @@ _ENGINES: dict[str, tuple[Any, threading.Lock]] = {}
 
 def formula_available() -> bool:
     try:
-        import rapid_latex_ocr  # noqa: F401
+        # Import the class, not just the module: an uninstall can leave an empty
+        # namespace directory that would otherwise look importable.
+        from rapid_latex_ocr import LaTeXOCR  # noqa: F401
     except Exception:
         return False
     return True

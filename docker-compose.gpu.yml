@@ -1,0 +1,17 @@
+# GPU override: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+# Requires the NVIDIA Container Toolkit on the host.
+services:
+  paperstruct:
+    build:
+      context: .
+      args:
+        INSTALL_GPU: "1"
+    environment:
+      PAPERSTRUCT_DEVICE: auto
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

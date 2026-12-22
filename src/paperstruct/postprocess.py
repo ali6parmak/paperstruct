@@ -7,9 +7,18 @@ from dataclasses import dataclass
 from statistics import median
 
 from paperstruct.geometry import BBox, clamp_bbox, contains_point, overlap_fraction, reading_order_cuts
-from paperstruct.ingest import LinkAnnotation, PageData, TableData, Word
+from paperstruct.ingest import PageData, TableData, Word
 from paperstruct.layout import LayoutBox
-from paperstruct.schema import HEADING_TYPES, VISUAL_TYPES, Document, Page, Segment, SegmentType, TextSource
+from paperstruct.schema import (
+    HEADING_TYPES,
+    VISUAL_TYPES,
+    Document,
+    Link,
+    Page,
+    Segment,
+    SegmentType,
+    TextSource,
+)
 from paperstruct.text import (
     compose_segment_text,
     group_words_into_blocks,
@@ -164,7 +173,7 @@ def build_page(
     candidates = _assign_words_to_candidates(candidates, page.words, page.width, page.height)
 
     built: list[_Candidate] = []
-    pending_links: dict[int, list[LinkAnnotation]] = {}
+    pending_links: dict[int, list[Link]] = {}
     for candidate in candidates:
         text, links = compose_segment_text(candidate.words, page.links, segment_type=candidate.type)
         if candidate.type is SegmentType.table and candidate.table_text:

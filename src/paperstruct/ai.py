@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from paperstruct.config import Settings
 from paperstruct.convert import convert_document
 from paperstruct.errors import AiModelError, AiUnavailableError, AppError
-from paperstruct.schema import ConvertOptions, Document, SegmentType
+from paperstruct.schema import ConvertFormat, ConvertOptions, Document, SegmentType
 
 logger = logging.getLogger(__name__)
 
@@ -779,10 +779,14 @@ def translate_document(
 
     emit(88, "Rendering", "Rendering translated Markdown and HTML")
     markdown = str(
-        convert_document(translated_doc, ConvertOptions(format="markdown", embed_images=True), pdf_path=pdf_path).content
+        convert_document(
+            translated_doc, ConvertOptions(format=ConvertFormat.markdown, embed_images=True), pdf_path=pdf_path
+        ).content
     )
     html_output = str(
-        convert_document(translated_doc, ConvertOptions(format="html", embed_images=True), pdf_path=pdf_path).content
+        convert_document(
+            translated_doc, ConvertOptions(format=ConvertFormat.html, embed_images=True), pdf_path=pdf_path
+        ).content
     )
     emit(100, "Done", "Translation complete")
     return TranslationResult(

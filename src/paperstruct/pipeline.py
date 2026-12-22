@@ -12,6 +12,7 @@ import time
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 import pypdfium2 as pdfium
 from PIL import Image, ImageOps
@@ -51,7 +52,7 @@ def _render_pages(pdf_doc: pdfium.PdfDocument, page_numbers: Sequence[int], dpi:
     for page_number in page_numbers:
         page = pdf_doc[page_number - 1]
         try:
-            bitmap = page.render(scale=dpi / 72.0)
+            bitmap = page.render(scale=dpi / 72.0)  # pyright: ignore[reportArgumentType]
             try:
                 images.append(bitmap.to_pil().convert("RGB"))
             finally:
@@ -248,7 +249,7 @@ def _finalize_document(
     *,
     built_pages: list[BuiltPage],
     ingested_metadata: dict[str, object],
-    ingested_toc: list[object],
+    ingested_toc: Sequence[Any],
     document_id: str | None,
     filename: str,
     backend_name: str,

@@ -76,10 +76,10 @@ threads, warm session.
 
 | Measurement | Result |
 |---|---|
-| PP-DocLayoutV4 layout-only, warm, 6 pages across 2 PDFs | **1.73–1.97 s/page** (median ~1.85 s/page, 150 DPI render included? no — inference+pre/post only) |
+| PP-DocLayoutV4 layout-only, warm, 6 pages across 2 PDFs | **1.73–1.97 s/page** (median ~1.85 s/page; inference + pre/post only, images pre-rendered) |
 | Heuristic backend, 15 fixture pages including OCR case | **79 ms/page** total pipeline |
-| PP-DocLayoutV4 pipeline, 15 fixture pages including model/OCR/formula load and multi-page cases | **2.69 s/page** aggregate, 40.6 s wall for 8 cases |
-| Peak RSS for the full benchmark process (layout + OCR + formula models loaded) | **~1.34 GB** |
+| PP-DocLayoutV4 pipeline, 15 fixture pages including model/OCR/formula load and multi-page cases | **2.12 s/page** aggregate, 32.1 s wall for 8 cases |
+| Peak RSS for the full benchmark process (layout + OCR + formula models loaded) | **~1.32 GB** |
 
 GPU: the backend selects `CUDAExecutionProvider` automatically when
 `onnxruntime-gpu` is installed (`PAPERSTRUCT_DEVICE=auto`), and `paperstruct doctor`
@@ -126,8 +126,12 @@ CJK and Helvetica for Latin.
   lazy-loaded, cached in the user cache, checksum verified, and recognition
   failure never fails the document (the formula region keeps its text).
   `formula.pdf` produces a LaTeX string with the extra installed. Note the
-  package pins `tokenizers<1` because tokenizers 1.0 removed the `.decode` API
-  it calls.
+  extra pins `tokenizers<1` because tokenizers 1.0 removed the `.decode` API
+  it calls. `rapid-latex-ocr` also declares `opencv-python` while RapidOCR uses
+  `opencv-python-headless`; `[tool.uv] exclude-dependencies = ["opencv-python"]`
+  prevents the two distributions from overwriting the shared `cv2` package.
+  Verified that base sync, formula-extra sync and removing the extra all keep
+  `cv2` importable.
 - Model weights/licenses: RapidLaTeXOCR is Apache-2.0; PP-OCR models are
   Apache-2.0. PP-DocLayoutV4's ONNX model is redistributed by OmniDoc and
   subject to the PaddlePaddle model terms; its code/export wrapper is
@@ -171,7 +175,7 @@ design; it is a regression/smoke benchmark, not a claim of DocLayNet mAP.
 
 Latest measured run (CPU, 2026-12-22, `benchmarks/results/pp-doclayout-v4.json`):
 
-- 8/8 cases passed; 15 pages; 40.6 s wall; **2.69 s/page** aggregate; 1.34 GB peak RSS.
+- 8/8 cases passed; 15 pages; 32.1 s wall; **2.12 s/page** aggregate; 1.32 GB peak RSS.
 - Golden region recall 1.00 (10/10 regions across 4 PDFs), text retention 1.00,
   reading-order term accuracy 1.00, Markdown checks 24/24, table cell F1 1.00,
   formula LaTeX present, OCR case passed.

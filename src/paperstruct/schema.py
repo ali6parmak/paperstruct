@@ -30,7 +30,7 @@ def utc_now() -> datetime:
 class SegmentType(StrEnum):
     """Layout categories. Covers DocLayNet classes plus common extras."""
 
-    title = "title"
+    title = "title"  # pyright: ignore[reportAssignmentType]
     section_header = "section_header"
     text = "text"
     list_item = "list_item"

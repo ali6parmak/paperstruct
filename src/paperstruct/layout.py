@@ -15,7 +15,7 @@ import os
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 import numpy as np
 from PIL import Image
@@ -53,9 +53,14 @@ class LayoutBox:
 
 
 class LayoutBackend(Protocol):
-    name: str
-    model_id: str | None
-    device: str
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def model_id(self) -> str | None: ...
+
+    @property
+    def device(self) -> str: ...
 
     def detect_batch(self, inputs: list[LayoutInput]) -> list[list[LayoutBox]]: ...
 
@@ -392,8 +397,9 @@ class PPDocLayoutV4Backend:
         session_options.inter_op_num_threads = 1
         session_options.intra_op_num_threads = self._threads
         session_options.log_severity_level = 3
+        provider_list: list[Any]
         if device == "cuda":
-            provider_list: list[object] = [
+            provider_list = [
                 ("CUDAExecutionProvider", {"device_id": 0}),
                 "CPUExecutionProvider",
             ]
@@ -436,7 +442,8 @@ class PPDocLayoutV4Backend:
             }
             feed = {name: feed[name] for name in self._input_names}
             try:
-                outputs = self._session.run(None, feed)
+                raw_outputs = self._session.run(None, feed)
+                outputs = [np.asarray(array) for array in raw_outputs]
             except Exception as excuse:
                 raise ModelUnavailableError(f"Layout inference failed: {excuse}") from excuse
             for index, item in enumerate(chunk):
@@ -447,7 +454,8 @@ class PPDocLayoutV4Backend:
                 boxes: list[LayoutBox] = []
                 for detection in detections:
                     raw_label = str(detection["label"])
-                    x1, y1, x2, y2 = (float(v) for v in detection["box"])  # type: ignore[union-attr]
+                    box_values = cast(list[float], detection["box"])
+                    x1, y1, x2, y2 = (float(v) for v in box_values)
                     mapped = clamp_bbox(
                         bbox(
                             x1 * page.width / image.width,
@@ -465,7 +473,7 @@ class PPDocLayoutV4Backend:
                             type=V4_LABEL_MAP.get(raw_label, SegmentType.other),
                             raw_label=raw_label,
                             bbox=mapped,
-                            confidence=float(detection["score"]),
+                            confidence=float(cast(float, detection["score"])),
                             order=None,
                         )
                     )

@@ -1,0 +1,28 @@
+services:
+  paperstruct:
+    build:
+      context: .
+    ports:
+      - "8000:8000"
+    environment:
+      PAPERSTRUCT_OLLAMA_URL: http://ollama:11434
+      PAPERSTRUCT_DATA_DIR: /data
+      PAPERSTRUCT_CACHE_DIR: /cache
+    volumes:
+      - paperstruct-data:/data
+      - paperstruct-cache:/cache
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+
+volumes:
+  paperstruct-data:
+  paperstruct-cache:
+  ollama-models:

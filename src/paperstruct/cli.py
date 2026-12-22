@@ -78,7 +78,9 @@ def _parse_analyze_options(
     formulas: bool,
 ) -> AnalyzeOptions:
     try:
-        return AnalyzeOptions(layout=layout, ocr=ocr, ocr_lang=ocr_lang, tables=tables, formulas=formulas)
+        return AnalyzeOptions.model_validate(
+            {"layout": layout, "ocr": ocr, "ocr_lang": ocr_lang, "tables": tables, "formulas": formulas}
+        )
     except ValidationError as exc:
         _option_error(exc)
         raise AssertionError("unreachable") from None
