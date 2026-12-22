@@ -267,6 +267,25 @@ Latest measured run (CPU, 2026-12-22, `benchmarks/results/pp-doclayout-v4.json`)
   keyed by provider + document content + model; the deterministic document stays
   canonical.
 
+## MCP integration decision
+
+- Chosen: a local **stdio** MCP server (`paperstruct mcp`) built with the official MCP Python SDK and a thin adapter over the existing library/storage.
+- Expose five compact tools: `analyze_pdf`, `list_documents`, `get_document_summary`, `search_document`, `export_document`. Tools return summaries, citations and file paths rather than dumping complete canonical JSON into model context.
+- No network listener, no API key, no shell and no destructive edit/delete tools in v1. Stdout is strictly JSON-RPC; logs go to stderr. The same SQLite data directory means MCP-analyzed documents appear in the web library.
+- Packages the SDK in base dependencies (small relative to model/PDF stack) so `uv run paperstruct mcp` works without a second extra. Rejected: requiring `paperstruct serve` and proxying REST (extra port/lifecycle), GRadio plugins, or per-client custom integrations.
+
+## Translation persistence and resume
+
+- Completed translations remain first-class saved snapshots in SQLite (`translations`), independent of the canonical document.
+- For long/paid provider runs, completed provider batches are cached in `translation_cache` keyed by a SHA-256 of provider identity (id + base URL), model, target language and source text. Each successful batch commits immediately; a restart or retry sends only uncached blocks. Cache entries are content-addressed and reusable across documents, with no automatic eviction yet.
+- Saved translations can be deleted individually (`DELETE /api/v1/documents/{id}/translations/{translation_id}`) without touching the document or source PDF.
+- Opening a workspace polls active `translate` jobs for that document and follows them through transient server restarts; a topbar status pill shows progress and the saved translation modal opens when the job succeeds. Other job kinds still use the existing polling flow.
+
+## Release and CI
+
+- CI runs lint/types, fast tests on Python 3.11/3.12, slow model/OCR integration tests, frontend check/build consistency, wheel/sdist clean-install verification and a Docker smoke test.
+- Release workflow publishes PyPI via trusted publishing, GHCR via `GITHUB_TOKEN`, and Docker Hub when `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` secrets are present. Optional GPU extra is installed separately rather than through `uv sync --all-extras`.
+
 ## Rejected alternatives / deliberate limits
 
 - No Detectron2, no Hydra, no global model at import, no fixed per-request

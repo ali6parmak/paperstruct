@@ -1,5 +1,9 @@
 # Paperstruct
 
+[![CI](https://github.com/ali6parmak/paperstruct/actions/workflows/ci.yml/badge.svg)](https://github.com/ali6parmak/paperstruct/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776ab.svg)](pyproject.toml)
+
 **Turn any PDF into structured, readable content.**
 
 Paperstruct is a self-hostable document understanding service: a Python library, CLI, REST API and browser workspace that finds page layout, reading order, text, tables and formulas, lets you correct the result visually, and exports clean Markdown, HTML, JSON or a complete zip. It runs locally on CPU out of the box, uses CUDA automatically when available, and treats AI as an optional layer — never a requirement.
@@ -20,6 +24,7 @@ Paperstruct is a self-hostable document understanding service: a Python library,
 | **Predictable exports** | Markdown, standalone HTML, canonical JSON (`schema_version: "1.0"`) and a deterministic zip with `_pictures/`. Conversion works from stored segments without re-analysing. |
 | **A real workspace** | Drag-and-drop upload, job progress, page overlay viewer, type filters, move/resize/draw/relabel/delete regions, reading-order editing, live HTML preview, document library and exports. |
 | **Optional AI, your provider** | Ollama (local default), OpenAI, OpenRouter, OpenCode, Anthropic/Claude or any OpenAI-compatible endpoint for document-grounded chat with clickable citations, structure-preserving translation and opt-in AI review. Clearly disabled with an actionable error when unavailable. |
+| **Local MCP server** | `paperstruct mcp` exposes analyze, search, summary and export tools to Claude Desktop, Cursor, Codex, OpenCode and other MCP clients over stdio — no extra port, API server or API key required. |
 | **Boring operations** | Lazy model loading, models cached under `~/.cache/paperstruct`, per-request temp dirs, SQLite-backed jobs, concurrency-safe state, actionable JSON errors, no Redis or vector database. |
 
 <p align="center">
@@ -108,10 +113,69 @@ uv run paperstruct models list
 uv run paperstruct models download pp-doclayout-v4
 uv run paperstruct models download table-model
 uv run paperstruct doctor
+uv run paperstruct mcp                  # local stdio server for MCP AI clients
 uv run paperstruct serve --host 0.0.0.0 --port 8000
 ```
 
 Exit codes: `0` success, `1` operational/API failure, `2` invalid option or input. `--json` output is pure JSON on stdout; human progress goes to stderr.
+
+## MCP server (Claude, Cursor, Codex, OpenCode, ...)
+
+Paperstruct can run as a local **stdio Model Context Protocol server**. The AI client launches the process and calls Paperstruct tools; no web port is opened, no API key is required and `paperstruct serve` does not need to be running.
+
+```bash
+# develop from this clone (put your clone path in the client config below)
+uv run paperstruct mcp
+```
+
+Available MCP tools:
+
+| Tool | What it does |
+|---|---|
+| `analyze_pdf` | Analyze a local PDF path and store it in the Paperstruct library; returns a compact summary + `document_id`. Accepts `layout` (`pp-doclayout-v4` or offline `heuristic`), OCR mode/language, tables/table-model and formulas options. |
+| `list_documents` | List documents in the local Paperstruct library. |
+| `get_document_summary` | Page count, segment counts, headings, bookmarks and warnings without dumping the full JSON. |
+| `search_document` | Lexical retrieval with page + segment citations; optionally restrict to one page or fetch one page's ordered segments. |
+| `export_document` | Write Markdown (`md`), HTML, JSON or zip to disk from stored segments without re-analyzing; returns the absolute path, size and a short excerpt. |
+
+Example client configuration (Claude Desktop / Cursor / Codex / OpenCode MCP stdio config; replace the path):
+
+```json
+{
+  "mcpServers": {
+    "paperstruct": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/paperstruct", "run", "paperstruct", "mcp"]
+    }
+  }
+}
+```
+
+If Paperstruct is installed on your `PATH` (`uv tool install` or a normal venv), use:
+
+```json
+{
+  "mcpServers": {
+    "paperstruct": {
+      "command": "paperstruct",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Then ask your AI client things like:
+
+- "Analyze `/Users/me/Documents/report.pdf` and summarize its sections with page citations."
+- "Search the stored document for the revenue table and quote the relevant cells."
+- "Export that document as Markdown with a table of contents to `~/Desktop/report.md`."
+
+Notes:
+
+- The MCP process uses the same `PAPERSTRUCT_DATA_DIR` / `PAPERSTRUCT_CACHE_DIR` and SQLite library as the web UI. Documents analyzed through MCP appear in the library.
+- Default neural analysis downloads the ~153 MB layout model on first use. Use `layout: "heuristic"` for a fast offline pass on digital PDFs.
+- Stdout is reserved for MCP JSON-RPC; Paperstruct logs to stderr. No shell or arbitrary filesystem browser tool is exposed, and v1 has no delete/edit tools.
+- Large PDFs run synchronously in the tool call. Keep documents reasonably sized or use the REST API's persistent job flow for very large files.
 
 ## Python library
 
@@ -202,10 +266,17 @@ Codes include `invalid_pdf`, `file_too_large`, `too_many_pages`, `document_not_f
 - **Preview** — server-rendered HTML export in a sandboxed iframe, side by side with the PDF; opening it saves pending edits.
 - **Export** — Markdown, HTML, JSON or complete zip, optional table of contents; downloads use server-generated filenames.
 - **Options** — choose layout backend, OCR mode/language, table structure mode (`auto` fallback, `always`, or digital-grid-only), formulas; re-analyse; run OCR and download the searchable PDF; translate and preview Markdown/HTML.
-- **Translations** — completed translations are saved per document on the server. The topbar Translations library lists them with language, model and timestamp; open any saved translation to preview, copy or download translated Markdown, HTML or JSON, including after a server or browser restart.
+- **Translations** — completed translations are saved per document on the server. The topbar Translations library lists them with language, model and timestamp; open any saved translation to preview, copy or download translated Markdown, HTML or JSON, including after a server or browser restart. Individual translations can be deleted.
+- **Resumable translation** — completed provider batches are cached by content-addressed key in SQLite, so a retried or restarted translation sends only unfinished blocks to the model. Opening a workspace with an active/recovered translation job resumes progress polling and opens the saved modal when complete.
 - **Assistant** — when the configured AI provider is ready: streaming chat grounded in segments, citations that jump to the page and highlight the region, AI review suggestions with optional text apply, and clear unavailable states showing the provider error. Hosted providers are explicitly labelled.
 
 Keyboard shortcuts: `E` edit mode · `N` draw region · `Esc` cancel/deselect · `Delete`/`Backspace` delete selected (edit mode) · `←`/`→` or `PageUp`/`PageDown` pages · `Ctrl/⌘+S` save.
+
+<p align="center">
+  <img src="docs/screenshots/translations.png" alt="Saved translations library with Open & export and delete actions" width="760">
+</p>
+
+<p align="center"><sub>Translations are persisted snapshots with their own library, preview/export modal and per-item delete.</sub></p>
 
 ## Architecture
 
@@ -226,6 +297,9 @@ flowchart LR
     DOC --> UI[Svelte workspace<br/>PDF.js + editable overlay]
     CONV --> UI
     AI --> UI
+    DOC --> MCP[Local stdio MCP server<br/>analyze · search · export]
+    RAG --> MCP
+    CONV --> MCP
 ```
 
 The pipeline is pure and composable (`ingest_pdf → layout backend → build_page → Document`), with one model registry and one converter layer shared by the CLI, library, API and worker. Nothing loads a model at import time; all state is per-instance/per-request.
@@ -245,6 +319,7 @@ The pipeline is pure and composable (`ingest_pdf → layout backend → build_pa
 | `src/paperstruct/ai.py` | Grounded retrieval, chat, translation, review and cache keys |
 | `src/paperstruct/storage.py` / `jobs.py` | SQLite documents/jobs/cache, persistent worker thread, built-in job handlers |
 | `src/paperstruct/api.py` / `cli.py` | FastAPI app factory, error/request-id middleware, Typer CLI |
+| `src/paperstruct/mcp_server.py` | Local stdio MCP adapter exposing analysis/search/summary/export tools over the same library and storage |
 | `frontend/` | Svelte 5 + Vite + TypeScript + pdf.js; builds into `src/paperstruct/web/dist` |
 
 ### Canonical document
@@ -359,7 +434,7 @@ Limits are also reported by `GET /api/v1/info`.
 uv sync
 uv run ruff check src tests benchmarks
 uv run pyright
-uv run pytest                       # fast unit + API tests (91)
+uv run pytest                       # fast unit + API tests (95)
 uv run pytest -m slow               # model, OCR and neural API integration tests (11)
 uv run python benchmarks/evaluate.py --layout pp-doclayout-v4
 
@@ -372,13 +447,40 @@ npm run dev                         # Vite dev server on :5173, proxies /api to 
 
 Slow tests require the layout model cache (or network access on the first run). Fixtures under `tests/fixtures/` come from the public HURIDOCS `pdf-document-layout-analysis` test set; they are small sample PDFs used only for regression tests.
 
+Contributions are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md) and [`CHANGELOG.md`](CHANGELOG.md). Citation metadata is in [`CITATION.cff`](CITATION.cff).
+
+### CI and releases
+
+`.github/workflows/ci.yml` runs lint/types, fast tests on Python 3.11 and 3.12, slow model/OCR integration tests, frontend check + build consistency, wheel/sdist build plus clean-install verification, and Docker smoke tests.
+
+`.github/workflows/release.yml` builds distributions on GitHub Releases and publishes:
+
+- **PyPI** via trusted publishing (configure the `pypi` environment and a trusted publisher for this repository on PyPI)
+- **GHCR** automatically using the repository token (`ghcr.io/<owner>/paperstruct`)
+- **Docker Hub** (`docker.io/<user>/paperstruct`) when repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` are configured
+
+Release steps:
+
+1. Update the version in `pyproject.toml` and `src/paperstruct/__init__.py`.
+2. Rebuild the UI if needed and run the checks above.
+3. Commit, tag with `vX.Y.Z`, and create a GitHub Release for that tag.
+
+Local packaging check:
+
+```bash
+uv build
+uv venv /tmp/paperstruct-wheel
+uv pip install --python /tmp/paperstruct-wheel/bin/python dist/*.whl
+/tmp/paperstruct-wheel/bin/paperstruct version
+```
+
 ## Honest limits
 
 - **Layout is one page at a time.** The exported PP-DocLayoutV4 graph is batch-1; rendering/OCR are batched around it. CPU inference is ~2 s/page; expect GPU to help substantially with `onnxruntime-gpu`.
 - **Table structure is model-limited.** Digital tables use pdfplumber grids; with `uv sync --extra tables`, SLANet-Plus reconstructs scanned/borderless table crops into HTML with OCR. Extremely dense merged-cell, rotated or handwritten tables can still be incomplete; failures fall back to OCR text and remain editable. Without the extra, scans keep OCR text only.
 - **Formula LaTeX needs the `formula` extra.** Quality is model-limited (see `formula_display` fixture); inline formula segments are recognised individually. Formula boxes with no text and no LaTeX are dropped.
 - **OCR language routing is explicit.** `auto` uses the PP-OCRv5 Chinese/English/Japanese route; choose `en`, `fr`, `de`, `ko`, `ja`, `ar`, `ru`, etc. for other scans. `ocr: "always"` still prefers a good digital text layer unless OCR produces >1.2× more characters on that page. Rotated pages are rasterised at 150 DPI when building a searchable PDF.
-- **Translation protects structure but simplifies tables.** Headings, paragraphs, list items, captions, footnotes and table cell text are translated; formula, code, images and table markup stay intact. Link spans are cleared on translated segments because offsets change. Completed translations are saved separately per document (SQLite) and can be reopened/exported from the workspace Translations library; they are snapshots and are not written back over the canonical document or automatically refreshed after edits/re-analysis.
+- **Translation protects structure but simplifies tables.** Headings, paragraphs, list items, captions, footnotes and table cell text are translated; formula, code, images and table markup stay intact. Link spans are cleared on translated segments because offsets change. Completed translations are saved separately per document (SQLite) and can be reopened/exported/deleted from the workspace Translations library; they are snapshots and are not written back over the canonical document or automatically refreshed after edits/re-analysis. Completed batches are cached in SQLite (`translation_cache`) by provider/model/target language/source text so retries and restarts avoid repeating model work; cached translations are not evicted automatically.
 - **Chat retrieval is lexical and selective.** The assistant does not send the whole PDF to the model: it sends the top 5 retrieved segment chunks with citations (BM25-style scoring over English + CJK tokens, no embeddings). Retrieval includes page one and deduplicated page headers/footers (so dates and document symbols are visible), expands date questions, honours explicit page references and uses the previous user question on follow-ups. It is still not a substitute for a full semantic RAG stack, and the model can miss facts in unselected chunks; the assistant refuses when the model/endpoint is unavailable.
 - **Hosted AI sends retrieved document context to that provider.** Ollama is the local-first default; OpenAI/OpenRouter/OpenCode/Anthropic/custom endpoints are explicit opt-in through server environment variables. API keys stay server-side.
 - **Single worker per process.** Jobs are persistent in SQLite and recovered after restart, but there is no distributed queue. Run one API process per data directory.

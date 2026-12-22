@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use Paperstruct in research or software, please cite it as below."
+title: "Paperstruct"
+abstract: "Local-first PDF document understanding: layout, reading order, OCR, tables, formulas, editable structure and clean Markdown/HTML/JSON exports."
+type: software
+license: Apache-2.0
+version: 0.1.0
+authors:
+  - family-names: Altiparmak
+    given-names: Ali
+repository-code: "https://github.com/ali6parmak/paperstruct"
+url: "https://github.com/ali6parmak/paperstruct"
+keywords:
+  - pdf
+  - document-ai
+  - layout-analysis
+  - ocr
+  - markdown
+  - mcp
