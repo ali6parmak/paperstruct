@@ -183,8 +183,8 @@ export interface ServiceInfo {
   };
   ai: AIStatus;
   limits: {
-    max_upload_mb: number;
-    max_pages: number;
+    max_upload_mb: number | null;
+    max_pages: number | null;
     sync_page_limit: number;
   };
   ui_available: boolean;

@@ -36,6 +36,12 @@
   let dropError = $state('');
   let brokenThumbs = $state<Record<string, boolean>>({});
   let confirmDelete = $state<DocumentSummary | null>(null);
+  let uploadHints = $derived.by(() => {
+    const hints: string[] = [];
+    if (info?.limits.max_upload_mb != null) hints.push(`up to ${info.limits.max_upload_mb} MB`);
+    if (info?.limits.max_pages != null) hints.push(`up to ${info.limits.max_pages} pages`);
+    return hints;
+  });
 
   const features = [
     { icon: 'layers', label: 'Layout & reading order', detail: '25 region types, editable boxes' },
@@ -177,7 +183,7 @@
         <div class="drop-icon"><Icon name="upload" size={22} /></div>
         <div class="drop-copy">
           <strong>{dragActive ? 'Drop to analyze' : 'Drop a PDF here'}</strong>
-          <span>or <u>browse your files</u> · up to {info?.limits.max_upload_mb ?? 100} MB, {info?.limits.max_pages ?? 500} pages</span>
+          <span>or <u>browse your files</u>{#if uploadHints.length} · {uploadHints.join(', ')}{/if}</span>
         </div>
         <span class="drop-action">Choose PDF <Icon name="arrow" size={15} /></span>
       </div>

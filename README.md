@@ -336,8 +336,8 @@ Environment variables use the `PAPERSTRUCT_` prefix (or a local `.env`). Copy
 | `PAPERSTRUCT_OCR_DPI` | `200` | Page render resolution for OCR |
 | `PAPERSTRUCT_PAGE_BATCH_SIZE` | `4` | Pages rendered per batch (layout inference itself is batch-1) |
 | `PAPERSTRUCT_LAYOUT_CONFIDENCE` | `0.5` | Detection score threshold |
-| `PAPERSTRUCT_MAX_UPLOAD_MB` | `100` | Upload limit; rejected with `413 file_too_large` |
-| `PAPERSTRUCT_MAX_PAGES` | `500` | Page limit; rejected with `422 too_many_pages` |
+| `PAPERSTRUCT_MAX_UPLOAD_MB` | unlimited | Optional upload size cap for hosted use; rejected with `413 file_too_large` |
+| `PAPERSTRUCT_MAX_PAGES` | unlimited | Optional page-count cap for hosted use; rejected with `422 too_many_pages` |
 | `PAPERSTRUCT_SYNC_PAGE_LIMIT` | `12` | Above this, analyze automatically returns a `202` job |
 | `PAPERSTRUCT_AI_PROVIDER` | `ollama` | `ollama`, `openai`, `openrouter`, `opencode`, `openai_compatible` or `anthropic` |
 | `PAPERSTRUCT_AI_MODEL` | empty (first available) | Default model for the active provider; the UI can select another listed model |
@@ -359,7 +359,7 @@ Limits are also reported by `GET /api/v1/info`.
 uv sync
 uv run ruff check src tests benchmarks
 uv run pyright
-uv run pytest                       # fast unit + API tests (90)
+uv run pytest                       # fast unit + API tests (91)
 uv run pytest -m slow               # model, OCR and neural API integration tests (11)
 uv run python benchmarks/evaluate.py --layout pp-doclayout-v4
 

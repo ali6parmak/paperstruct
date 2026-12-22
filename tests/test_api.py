@@ -110,7 +110,8 @@ def test_health_info_models_and_request_ids(api) -> None:
     assert isinstance(data["capabilities"]["table_model"], bool)
     assert data["ai"]["available"] is False
     assert data["ai"]["provider"] == "ollama"
-    assert data["limits"]["max_upload_mb"] >= 1
+    assert data["limits"]["max_upload_mb"] is None
+    assert data["limits"]["max_pages"] is None
     assert data["ui_available"] is False
 
     models = client.get("/api/v1/models").json()
@@ -155,6 +156,14 @@ def test_upload_validation_and_not_analyzed_errors(api, fixtures: Path) -> None:
 
     listing = client.get("/api/v1/documents").json()
     assert listing["total"] == 1 and listing["documents"][0]["id"] == document_id
+
+
+def test_default_upload_has_no_size_or_page_limits(api, fixtures: Path) -> None:
+    client, settings, _app = api
+    assert settings.max_upload_mb is None and settings.max_pages is None
+    uploaded = upload(client, fixtures / "some_empty_pages.pdf", "many.pdf")
+    assert uploaded.status_code == 201
+    assert uploaded.json()["page_count"] == 5
 
 
 def test_upload_limits(tmp_path: Path, fixtures: Path) -> None:

@@ -89,7 +89,7 @@ def _run_pipeline(
     started = time.perf_counter()
     emit = lambda percent, stage, message="": _emit(progress, percent, stage, message)  # noqa: E731
 
-    emit(1, "Validating", "Checking PDF structure and limits")
+    emit(1, "Validating", "Checking PDF structure")
     page_count = validate_pdf_file(pdf_path, max_pages=settings.max_pages)
 
     emit(4, "Ingesting", f"Extracting text, tables and links from {page_count} page(s)")

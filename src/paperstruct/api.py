@@ -321,7 +321,11 @@ def create_app(settings: Settings | None = None, *, ai_provider: AIProvider | No
     async def upload_document(file: UploadFile = File(...)) -> dict[str, Any]:
         temp_root = Path(tempfile.mkdtemp(prefix="upload-", dir=active_settings.tmp_dir))
         temp_path = temp_root / "upload.pdf"
-        max_bytes = active_settings.max_upload_mb * 1024 * 1024
+        max_bytes = (
+            active_settings.max_upload_mb * 1024 * 1024
+            if active_settings.max_upload_mb is not None
+            else None
+        )
         total = 0
         try:
             with temp_path.open("wb") as handle:
@@ -330,7 +334,7 @@ def create_app(settings: Settings | None = None, *, ai_provider: AIProvider | No
                     if not chunk:
                         break
                     total += len(chunk)
-                    if total > max_bytes:
+                    if max_bytes is not None and total > max_bytes:
                         raise FileTooLargeError(
                             f"Upload exceeds the {active_settings.max_upload_mb} MB limit.",
                             detail={"max_upload_mb": active_settings.max_upload_mb},

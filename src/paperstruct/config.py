@@ -51,8 +51,8 @@ class Settings(BaseSettings):
     ocr_dpi: int = Field(default=200, ge=100, le=300)
     onnx_threads: int = Field(default=0, ge=0, le=256)
 
-    max_upload_mb: int = Field(default=100, ge=1, le=2048)
-    max_pages: int = Field(default=500, ge=1, le=10000)
+    max_upload_mb: int | None = Field(default=None, ge=1, le=2048)
+    max_pages: int | None = Field(default=None, ge=1, le=10000)
     sync_page_limit: int = Field(default=12, ge=0, le=1000)
 
     ollama_url: str = "http://127.0.0.1:11434"
