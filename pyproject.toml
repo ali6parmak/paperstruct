@@ -45,6 +45,8 @@ dependencies = [
 [project.optional-dependencies]
 # Optional LaTeX recognition for formula segments. Requires Python < 3.13.
 formula = ["rapid-latex-ocr>=0.0.9", "tokenizers>=0.20,<1"]
+# Optional table structure recognition for scanned/complex tables (SLANet-Plus ONNX).
+tables = ["rapid-table>=3.0,<4"]
 # Optional GPU inference. Install this instead of `onnxruntime`:
 #   uv pip uninstall onnxruntime && uv pip install onnxruntime-gpu
 gpu = ["onnxruntime-gpu>=1.20,<2"]
@@ -65,9 +67,9 @@ dev = [
 ]
 
 [tool.uv]
-# rapid-latex-ocr declares opencv-python (GUI build), but RapidOCR already
-# provides opencv-python-headless. Installing both corrupts the shared cv2
-# package; the headless build is sufficient for formula preprocessing.
+# rapid-latex-ocr and rapid-table declare opencv-python (GUI build), but RapidOCR
+# already provides opencv-python-headless. Installing both corrupts the shared
+# cv2 package; the headless build is sufficient for formula/table preprocessing.
 exclude-dependencies = ["opencv-python"]
 
 [tool.hatch.build.targets.wheel]

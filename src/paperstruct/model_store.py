@@ -113,6 +113,21 @@ def list_models(settings: Settings) -> list[ModelInfo]:
     except Exception:
         formula_cached = False
         formula_description = "Optional extra: `uv sync --extra formula`."
+    from paperstruct.table_models import (
+        TABLE_MODEL_FILENAME,
+        table_model_available,
+        table_model_cached,
+        table_model_path,
+    )
+
+    table_installed = table_model_available()
+    table_path = table_model_path(settings)
+    table_cached = table_installed and table_model_cached(settings)
+    table_description = (
+        "SLANet-Plus ONNX table structure recognition for scanned/complex tables."
+        if table_installed
+        else "Optional extra: `uv sync --extra tables`."
+    )
     return [
         layout_model_info(settings),
         ModelInfo(
@@ -147,5 +162,16 @@ def list_models(settings: Settings) -> list[ModelInfo]:
             size_bytes=0,
             license="Apache-2.0 / MIT",
             description=formula_description,
+        ),
+        ModelInfo(
+            name="slanet-plus",
+            kind="table",
+            repo_id="RapidAI/RapidTable",
+            filename=TABLE_MODEL_FILENAME,
+            path=str(table_path),
+            cached=table_cached,
+            size_bytes=table_path.stat().st_size if table_path.exists() else 0,
+            license="Apache-2.0 (RapidTable); PaddleX SLANet-Plus model terms",
+            description=table_description,
         ),
     ]

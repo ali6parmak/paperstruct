@@ -157,7 +157,7 @@ _ENGINES: dict[str, _EngineSlot] = {}
 _ENGINES_LOCK = threading.Lock()
 
 
-def _build_params(rec_route: str, *, use_v4: bool, threads: int) -> dict[str, Any]:
+def build_ocr_params(rec_route: str, *, use_v4: bool, threads: int) -> dict[str, Any]:
     from rapidocr import EngineType, ModelType, OCRVersion
 
     version = OCRVersion.PPOCRV4 if use_v4 else OCRVersion.PPOCRV5
@@ -196,7 +196,7 @@ def _get_engine(rec_route: str, *, use_v4: bool, threads: int = 4) -> _EngineSlo
             except Exception as exc:  # pragma: no cover - required dependency
                 raise OcrUnavailableError(f"RapidOCR is not installed: {exc}") from exc
             try:
-                engine = RapidOCR(params=_build_params(rec_route, use_v4=use_v4, threads=threads))
+                engine = RapidOCR(params=build_ocr_params(rec_route, use_v4=use_v4, threads=threads))
             except Exception as exc:
                 raise OcrUnavailableError(f"Could not initialise OCR engine: {exc}") from exc
             slot = _EngineSlot(engine=engine, lock=threading.Lock())

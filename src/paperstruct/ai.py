@@ -353,7 +353,7 @@ _TRANSLATABLE_TYPES = {
     SegmentType.page_footer,
     SegmentType.other,
 }
-_TABLE_CELL_RE = re.compile(r"(<t[dh][^>]*>)(.*?)(</t[dh]>)", re.IGNORECASE | re.DOTALL)
+_TABLE_CELL_RE = re.compile(r"(<t[dh](?:\s[^>]*)?>)(.*?)(</t[dh]\s*>)", re.IGNORECASE | re.DOTALL)
 _TAG_RE = re.compile(r"<[^>]+>")
 
 

@@ -15,11 +15,11 @@ Paperstruct is a self-hostable document understanding service: a Python library,
 | | |
 |---|---|
 | **Accurate layout** | PP-DocLayoutV4 ONNX detects 25 layout classes in PDF points and returns model-native reading order. Every region is editable in the browser. |
-| **Clean content** | Real word-level text extraction, paragraph reflow, CJK spacing, dehyphenation, links, table HTML, LaTeX formulas and heading hierarchy. |
+| **Clean content** | Real word-level text extraction, paragraph reflow, CJK spacing, dehyphenation, links, table HTML (digital grids plus optional SLANet-Plus OCR fallback), LaTeX formulas and heading hierarchy. |
 | **Scans become text** | RapidOCR (PP-OCRv5 ONNX) runs automatically on pages without a text layer and produces searchable PDFs with an invisible text layer. |
 | **Predictable exports** | Markdown, standalone HTML, canonical JSON (`schema_version: "1.0"`) and a deterministic zip with `_pictures/`. Conversion works from stored segments without re-analysing. |
 | **A real workspace** | Drag-and-drop upload, job progress, page overlay viewer, type filters, move/resize/draw/relabel/delete regions, reading-order editing, live HTML preview, document library and exports. |
-| **Optional local AI** | Ollama integration for document-grounded chat with clickable citations, structure-preserving translation, and opt-in AI review suggestions. Clearly disabled when Ollama is not running. |
+| **Optional AI, your provider** | Ollama (local default), OpenAI, OpenRouter, OpenCode, Anthropic/Claude or any OpenAI-compatible endpoint for document-grounded chat with clickable citations, structure-preserving translation and opt-in AI review. Clearly disabled with an actionable error when unavailable. |
 | **Boring operations** | Lazy model loading, models cached under `~/.cache/paperstruct`, per-request temp dirs, SQLite-backed jobs, concurrency-safe state, actionable JSON errors, no Redis or vector database. |
 
 <p align="center">
@@ -53,6 +53,12 @@ Open **http://127.0.0.1:8000** for the UI and **http://127.0.0.1:8000/docs** for
 # LaTeX recognition for formula regions (~171 MB ONNX models cached on first formula crop)
 uv sync --extra formula
 
+# Optional SLANet-Plus table structure recognition for scanned/complex tables (~8 MB ONNX model)
+uv sync --extra tables
+
+# Or install both extras together
+uv sync --extra formula --extra tables
+
 # CUDA inference (replace the CPU runtime; don't install both wheels)
 uv pip uninstall onnxruntime && uv pip install "onnxruntime-gpu>=1.20,<2"
 uv run paperstruct doctor          # reports the active ONNX providers
@@ -78,7 +84,7 @@ GPU inference (requires NVIDIA Container Toolkit):
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
 ```
 
-Models are never baked into the image; they live in the `/cache` volume. The image includes the formula extra by default (its models still download lazily); pass `--build-arg INSTALL_FORMULA=0` to drop it. The `ai` profile is optional and its absence degrades cleanly.
+Models are never baked into the image; they live in the `/cache` volume. The image includes the formula and table extras by default (their models still download lazily); pass `--build-arg INSTALL_FORMULA=0` or `--build-arg INSTALL_TABLES=0` to drop either. The default AI provider is local Ollama through the optional `ai` profile. To use a hosted provider with Docker, set `PAPERSTRUCT_AI_PROVIDER`, `PAPERSTRUCT_AI_MODEL` and `PAPERSTRUCT_AI_API_KEY` on the `paperstruct` service; no key is needed in the browser image.
 
 ## CLI
 
@@ -92,6 +98,7 @@ uv run paperstruct analyze examples/sample.pdf --layout heuristic --ocr never --
 uv run paperstruct convert examples/sample.pdf -f markdown -o out/ --toc
 uv run paperstruct convert sample.json --pdf examples/sample.pdf -f html -o out.html --embed-images
 uv run paperstruct convert examples/table.pdf -f zip -o table.zip
+uv run paperstruct analyze examples/table.pdf --table-model always -o table.json   # force SLANet-Plus table structure
 
 # OCR a scan and write a searchable PDF
 uv run paperstruct ocr examples/sample.pdf --lang en -o sample-ocr.pdf --json lines.json
@@ -99,6 +106,7 @@ uv run paperstruct ocr examples/sample.pdf --lang en -o sample-ocr.pdf --json li
 # Operations
 uv run paperstruct models list
 uv run paperstruct models download pp-doclayout-v4
+uv run paperstruct models download table-model
 uv run paperstruct doctor
 uv run paperstruct serve --host 0.0.0.0 --port 8000
 ```
@@ -137,7 +145,7 @@ ID=...   # id from the response
 # 2a. Analyse synchronously → canonical Document JSON (small docs)
 curl -sS -X POST "http://127.0.0.1:8000/api/v1/documents/$ID/analyze" \
   -H "Content-Type: application/json" \
-  -d '{"layout":"pp-doclayout-v4","ocr":"auto","ocr_lang":"auto","tables":true,"formulas":true}' \
+  -d '{"layout":"pp-doclayout-v4","ocr":"auto","ocr_lang":"auto","tables":true,"table_model":"auto","formulas":true}' \
   -o sample.json
 
 # 2b. Or request a background job (also automatic above the sync page limit) → 202 Job
@@ -193,7 +201,7 @@ Codes include `invalid_pdf`, `file_too_large`, `too_many_pages`, `document_not_f
 - **Inspector** — reading-order list per page, segment counts and filters, confidence, source, text source, links count.
 - **Preview** — server-rendered HTML export in a sandboxed iframe, side by side with the PDF; opening it saves pending edits.
 - **Export** — Markdown, HTML, JSON or complete zip, optional table of contents; downloads use server-generated filenames.
-- **Options** — choose layout backend, OCR mode/language, tables/formulas; re-analyse; run OCR and download the searchable PDF; translate and preview Markdown/HTML.
+- **Options** — choose layout backend, OCR mode/language, table structure mode (`auto` fallback, `always`, or digital-grid-only), formulas; re-analyse; run OCR and download the searchable PDF; translate and preview Markdown/HTML.
 - **Assistant** — when the configured AI provider is ready: streaming chat grounded in segments, citations that jump to the page and highlight the region, AI review suggestions with optional text apply, and clear unavailable states showing the provider error. Hosted providers are explicitly labelled.
 
 Keyboard shortcuts: `E` edit mode · `N` draw region · `Esc` cancel/deselect · `Delete`/`Backspace` delete selected (edit mode) · `←`/`→` or `PageUp`/`PageDown` pages · `Ctrl/⌘+S` save.
@@ -208,11 +216,12 @@ flowchart LR
     OCR -->|digital text| WORK[Working pages]
     WORK --> LAYOUT[Layout backend<br/>PP-DocLayoutV4 ONNX or heuristic]
     LAYOUT --> POST[Postprocess<br/>word assignment · tables · links · headings]
-    POST --> FORM[Optional formula crops<br/>RapidLaTeXOCR]
+    POST --> TABLE[Optional table structure<br/>RapidTable SLANet-Plus]
+    TABLE --> FORM[Optional formula crops<br/>RapidLaTeXOCR]
     FORM --> DOC[(Canonical Document v1.0<br/>JSON in SQLite + source PDF)]
     DOC --> CONV[Converters<br/>Markdown / HTML / JSON / zip]
     DOC --> RAG[Lexical retrieval<br/>chunks + citations]
-    RAG --> AI[Optional Ollama<br/>chat · translate · review]
+    RAG --> AI[Optional AI provider<br/>Ollama / OpenAI-compatible / Anthropic]
     DOC --> UI[Svelte workspace<br/>PDF.js + editable overlay]
     CONV --> UI
     AI --> UI
@@ -229,8 +238,10 @@ The pipeline is pure and composable (`ingest_pdf → layout backend → build_pa
 | `src/paperstruct/text.py` | Line grouping, CJK-aware spacing, paragraph breaks, dehyphenation, link spans |
 | `src/paperstruct/ocr.py` | Explicit language routing, RapidOCR cache, searchable PDF text overlay |
 | `src/paperstruct/formulas.py` | Optional RapidLaTeXOCR models, cache/checksum, LaTeX crop recognition |
+| `src/paperstruct/table_models.py` | Optional RapidTable SLANet-Plus ONNX table structure recognition, cache/checksum, HTML normalisation |
 | `src/paperstruct/convert.py` | Markdown/HTML/JSON/zip rendering, sanitisation, image crops, TOC, link anchors |
-| `src/paperstruct/ai.py` | Ollama client (sync/stream), retrieval, chat, translation, review |
+| `src/paperstruct/providers.py` | Ollama, OpenAI-compatible (OpenAI/OpenRouter/OpenCode/custom) and Anthropic clients |
+| `src/paperstruct/ai.py` | Grounded retrieval, chat, translation, review and cache keys |
 | `src/paperstruct/storage.py` / `jobs.py` | SQLite documents/jobs/cache, persistent worker thread, built-in job handlers |
 | `src/paperstruct/api.py` / `cli.py` | FastAPI app factory, error/request-id middleware, Typer CLI |
 | `frontend/` | Svelte 5 + Vite + TypeScript + pdf.js; builds into `src/paperstruct/web/dist` |
@@ -264,7 +275,7 @@ Coordinates are **PDF points (1/72 inch)** with a **top-left origin in visual pa
   "analysis": {
     "backend": "pp-doclayout-v4", "model": "omnidoc/PP-DocLayoutV4/PP-DocLayoutV4.onnx",
     "device": "onnxruntime 1.32.0 CPUExecutionProvider", "duration_ms": 3100,
-    "ocr_pages": [], "warnings": []
+    "ocr_pages": [], "table_model": null, "warnings": []
   }
 }
 ```
@@ -279,7 +290,7 @@ Full research notes and rejected alternatives are in [`docs/DECISIONS.md`](docs/
 - **PDF plumbing: pdfplumber + pypdf + pypdfium2** (MIT/BSD/Apache-2.0) — real word boxes, grid tables, link annotations, outline, rendering. Avoids PyMuPDF's AGPL license.
 - **OCR: RapidOCR 3.10 + PP-OCRv5 ONNX** (Apache-2.0) — pip-installable, CPU/GPU, explicit ISO→route mapping (`fr/de/es/… → latin`, `ko → korean`, `ja → japan`, `ru → cyrillic`, `zh-TW → chinese_cht`). No Tesseract codes sent to the wrong engine.
 - **Formulas: optional RapidLaTeXOCR ONNX** — keeps default install lean; only downloads when a formula region is recognised after `--extra formula`.
-- **Tables: pdfplumber grid detection** — ruled digital tables become HTML with empty border rows/columns removed and false positives from aligned text rejected. Scanned tables keep OCR text and can be edited manually.
+- **Tables: pdfplumber + optional RapidTable SLANet-Plus ONNX** — ruled digital tables use fast pdfplumber grids (empty border rows/columns removed, false positives from aligned text rejected). The optional `tables` extra adds a checksum-pinned ~8 MB SLANet-Plus ONNX model that reconstructs scanned/borderless table regions into HTML using the same language-routed OCR parameters; `auto` runs it only when geometry fails or OCR was used, `always` forces it, and `never` stays geometry-only. Warm CPU inference is ~0.35–0.44 s/table crop; model failures warn and preserve existing table text/HTML.
 - **AI: pluggable HTTP providers** — Ollama (default, local), OpenAI, OpenRouter, OpenCode, Anthropic/Claude and any OpenAI-compatible endpoint. No SDK dependency; server-side provider/API-key configuration. Retrieval stays local and lexical (BM25-style over structured segments, no vector database). When the provider is unavailable, `/info` says so and AI endpoints return `503 ai_unavailable`.
 - **Frontend: Svelte 5 + Vite + pdf.js** — no component framework; built assets committed so `uv sync && uv run paperstruct serve` is enough.
 
@@ -361,7 +372,7 @@ Slow tests require the layout model cache (or network access on the first run). 
 ## Honest limits
 
 - **Layout is one page at a time.** The exported PP-DocLayoutV4 graph is batch-1; rendering/OCR are batched around it. CPU inference is ~2 s/page; expect GPU to help substantially with `onnxruntime-gpu`.
-- **Table structure is for ruled/digital tables.** Scanned or borderless complex tables are not structurally reconstructed; their text is available through OCR and can be edited manually.
+- **Table structure is model-limited.** Digital tables use pdfplumber grids; with `uv sync --extra tables`, SLANet-Plus reconstructs scanned/borderless table crops into HTML with OCR. Extremely dense merged-cell, rotated or handwritten tables can still be incomplete; failures fall back to OCR text and remain editable. Without the extra, scans keep OCR text only.
 - **Formula LaTeX needs the `formula` extra.** Quality is model-limited (see `formula_display` fixture); inline formula segments are recognised individually. Formula boxes with no text and no LaTeX are dropped.
 - **OCR language routing is explicit.** `auto` uses the PP-OCRv5 Chinese/English/Japanese route; choose `en`, `fr`, `de`, `ko`, `ja`, `ar`, `ru`, etc. for other scans. `ocr: "always"` still prefers a good digital text layer unless OCR produces >1.2× more characters on that page. Rotated pages are rasterised at 150 DPI when building a searchable PDF.
 - **Translation protects structure but simplifies tables.** Headings, paragraphs, list items, captions, footnotes and table cell text are translated; formula, code, images and table markup stay intact. Link spans are cleared on translated segments because offsets change. Translated previews are in the job result and modal; they are not written back over the canonical document.
@@ -373,4 +384,4 @@ Slow tests require the layout model cache (or network access on the first run). 
 
 ## License
 
-Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) for third-party software and model attributions. PP-DocLayoutV4 is a PaddlePaddle-team model; the ONNX files are redistributed subject to its model terms. RapidOCR, PP-OCR, RapidLaTeXOCR, pdfplumber, pypdf, pypdfium2, reportlab, Svelte, Vite and pdf.js retain their own licenses.
+Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) for third-party software and model attributions. PP-DocLayoutV4 and SLANet-Plus are PaddlePaddle-team models; their ONNX files are redistributed subject to the corresponding model terms. RapidOCR, PP-OCR, RapidTable, RapidLaTeXOCR, pdfplumber, pypdf, pypdfium2, reportlab, Svelte, Vite and pdf.js retain their own licenses.

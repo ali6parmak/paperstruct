@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import re
 from collections.abc import Sequence
+from html.parser import HTMLParser
 
 _WS_RE = re.compile(r"\s+")
 
@@ -69,3 +70,56 @@ def table_to_html(rows: Sequence[Sequence[object]]) -> str:
 def table_from_html_cells(cells: Sequence[Sequence[str]]) -> str:
     """Small helper for tests and for rebuilding simple HTML tables."""
     return table_to_html(cells)
+
+
+class _TableTextParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if tag == "tr":
+            self._flush_row()
+            self._row = []
+        elif tag in {"td", "th"}:
+            if self._row is None:
+                self._row = []
+            self._cell = []
+        elif tag == "br" and self._cell is not None:
+            self._cell.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag in {"td", "th"}:
+            if self._row is not None and self._cell is not None:
+                self._row.append(_clean_cell("".join(self._cell)))
+            self._cell = None
+        elif tag == "tr":
+            self._flush_row()
+
+    def handle_data(self, data: str) -> None:
+        if self._cell is not None:
+            self._cell.append(data)
+
+    def _flush_row(self) -> None:
+        if self._row:
+            self.rows.append(self._row)
+        self._row = None
+        self._cell = None
+
+
+def table_html_to_text(raw: str | None) -> str:
+    """Extract clean TSV-like text from an HTML table for search and retrieval."""
+    if not raw:
+        return ""
+    parser = _TableTextParser()
+    try:
+        parser.feed(raw)
+        parser.close()
+        parser._flush_row()
+    except Exception:
+        return ""
+    return "\n".join("\t".join(row) for row in parser.rows if any(cell for cell in row))

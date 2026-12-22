@@ -74,6 +74,7 @@ def test_health_info_models_and_request_ids(api) -> None:
     assert data["schema_version"] == "1.0"
     assert {entry["name"] for entry in data["layout_backends"]} == {"pp-doclayout-v4", "heuristic"}
     assert data["capabilities"]["ocr"] is True
+    assert isinstance(data["capabilities"]["table_model"], bool)
     assert data["ai"]["available"] is False
     assert data["ai"]["provider"] == "ollama"
     assert data["limits"]["max_upload_mb"] >= 1
@@ -81,6 +82,7 @@ def test_health_info_models_and_request_ids(api) -> None:
 
     models = client.get("/api/v1/models").json()
     assert any(model["name"] == "pp-doclayout-v4" for model in models["models"])
+    assert any(model["name"] == "slanet-plus" and model["kind"] == "table" for model in models["models"])
 
     root = client.get("/")
     assert root.status_code == 200 and root.json()["name"] == "Paperstruct"
@@ -389,6 +391,54 @@ def test_validation_error_envelope_and_unknown_routes(api) -> None:
     assert unknown_api.status_code == 404 and unknown_api.json()["error"]["code"] == "not_found"
     unknown_web = client.get("/no-such-page")
     assert unknown_web.status_code == 404
+
+
+def test_table_model_option_validation_and_disable(api, fixtures: Path) -> None:
+    client, _settings, _app = api
+    document_id = upload(client, fixtures / "table.pdf").json()["id"]
+    result = client.post(
+        f"/api/v1/documents/{document_id}/analyze",
+        json=heuristic_body(table_model="never"),
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["analysis"]["table_model"] is None
+    assert "<th>Column 1</th>" in result.json()["pages"][0]["segments"][0]["html"]
+    invalid = client.post(
+        f"/api/v1/documents/{document_id}/analyze",
+        json=heuristic_body(table_model="bogus"),
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["error"]["code"] == "validation_error"
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_table_model_analysis_job_via_api(tmp_path: Path, fixtures: Path) -> None:
+    from platformdirs import user_cache_dir
+
+    from paperstruct.table_models import table_model_available
+
+    if not table_model_available():
+        pytest.skip("optional table extra is not installed")
+    client, _settings, _app = make_client(
+        tmp_path,
+        cache_dir=Path(user_cache_dir("paperstruct", "paperstruct")),
+    )
+    with client:
+        document_id = upload(client, fixtures / "table.pdf").json()["id"]
+        response = client.post(
+            f"/api/v1/documents/{document_id}/analyze?async=true",
+            json=heuristic_body(table_model="always"),
+        )
+        assert response.status_code == 202
+        job = wait_job(client, response.json()["id"], timeout=60)
+        assert job["status"] == "succeeded", job
+        result = job["result"]
+        assert result["analysis"]["table_model"] == "slanet-plus"
+        segment = result["pages"][0]["segments"][0]
+        assert segment["type"] == "table"
+        assert segment["html"].startswith("<table><thead>")
+        assert "Column 1" in segment["html"] and "Data 2B" in segment["html"]
 
 
 def test_invalid_layout_option_returns_validation_error(api, fixtures: Path) -> None:

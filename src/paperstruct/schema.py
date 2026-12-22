@@ -77,6 +77,7 @@ TEXT_BEARING_TYPES = frozenset(
 VISUAL_TYPES = frozenset({SegmentType.picture, SegmentType.table, SegmentType.formula})
 
 OcrMode = Literal["auto", "always", "never"]
+TableModelMode = Literal["auto", "always", "never"]
 LayoutName = Literal["pp-doclayout-v4", "heuristic"]
 TextSource = Literal["pdf", "ocr", "none"]
 
@@ -181,6 +182,7 @@ class AnalysisInfo(BaseModel):
     device: str | None = None
     duration_ms: int = 0
     ocr_pages: list[int] = Field(default_factory=list)
+    table_model: str | None = None
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -245,6 +247,7 @@ class AnalyzeOptions(BaseModel):
     ocr: OcrMode = "auto"
     ocr_lang: str = "auto"
     tables: bool = True
+    table_model: TableModelMode = "auto"
     formulas: bool = True
 
     @field_validator("layout", mode="before")
@@ -262,6 +265,19 @@ class AnalyzeOptions(BaseModel):
     @classmethod
     def _normalize_lang(cls, value: str) -> str:
         return value.strip().lower() or "auto"
+
+    @field_validator("table_model", mode="before")
+    @classmethod
+    def _alias_table_model(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"off", "none", "geometry", "digital"}:
+                return "never"
+            if normalized in {"fallback", "automatic"}:
+                return "auto"
+            if normalized in {"force", "model", "on"}:
+                return "always"
+        return value
 
 
 class ConvertFormat(StrEnum):

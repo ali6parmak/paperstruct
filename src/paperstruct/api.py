@@ -55,6 +55,7 @@ from paperstruct.schema import (
     Document,
 )
 from paperstruct.storage import DocumentRecord, Storage
+from paperstruct.table_models import table_model_available, table_model_cached
 
 logger = logging.getLogger(__name__)
 
@@ -271,6 +272,10 @@ def create_app(settings: Settings | None = None, *, ai_provider: AIProvider | No
             ort_version = None
         formula_installed = formula_available()
         formula_cached = formula_models_cached(active_settings) if formula_installed else False
+        table_model_installed = table_model_available()
+        table_model_cached_models = (
+            table_model_cached(active_settings) if table_model_installed else False
+        )
         index_path = (active_settings.web_dist or Path(__file__).parent / "web" / "dist") / "index.html"
         layout_backends = [model.as_dict() for model in models_info if model.kind == "layout"]
         return {
@@ -283,6 +288,8 @@ def create_app(settings: Settings | None = None, *, ai_provider: AIProvider | No
                 "ocr": True,
                 "ocr_languages": SUPPORTED_OCR_LANGUAGES,
                 "tables": True,
+                "table_model": table_model_installed,
+                "table_model_cached": table_model_cached_models,
                 "formulas": formula_installed,
                 "formula_models_cached": formula_cached,
                 "translation": ai_status["ready"],

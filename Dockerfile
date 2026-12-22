@@ -20,12 +20,13 @@ COPY pyproject.toml uv.lock README.md LICENSE NOTICE ./
 COPY src ./src
 COPY --from=frontend /build/src/paperstruct/web/dist ./src/paperstruct/web/dist
 ARG INSTALL_FORMULA=1
+ARG INSTALL_TABLES=1
 ARG INSTALL_GPU=0
-RUN if [ "$INSTALL_FORMULA" = "1" ]; then \
-      uv sync --frozen --no-dev --no-editable --extra formula; \
-    else \
-      uv sync --frozen --no-dev --no-editable; \
-    fi
+RUN set -eux; \
+    extras=""; \
+    if [ "$INSTALL_FORMULA" = "1" ]; then extras="$extras --extra formula"; fi; \
+    if [ "$INSTALL_TABLES" = "1" ]; then extras="$extras --extra tables"; fi; \
+    uv sync --frozen --no-dev --no-editable $extras
 RUN if [ "$INSTALL_GPU" = "1" ]; then \
       uv pip uninstall --python /app/.venv/bin/python onnxruntime && \
       uv pip install --python /app/.venv/bin/python "onnxruntime-gpu>=1.20,<2"; \

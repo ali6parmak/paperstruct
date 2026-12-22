@@ -7,6 +7,7 @@ export const DEFAULT_ANALYZE_OPTIONS: AnalyzePayload = {
   ocr: 'auto',
   ocr_lang: 'auto',
   tables: true,
+  table_model: 'auto',
   formulas: true,
 };
 
@@ -20,6 +21,10 @@ export function loadAnalyzeOptions(): AnalyzePayload {
       ocr: parsed.ocr === 'always' || parsed.ocr === 'never' ? parsed.ocr : 'auto',
       ocr_lang: typeof parsed.ocr_lang === 'string' && parsed.ocr_lang ? parsed.ocr_lang : 'auto',
       tables: parsed.tables !== false,
+      table_model:
+        parsed.table_model === 'always' || parsed.table_model === 'never'
+          ? parsed.table_model
+          : 'auto',
       formulas: parsed.formulas !== false,
     };
   } catch {

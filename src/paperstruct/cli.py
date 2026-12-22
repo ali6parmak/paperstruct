@@ -40,6 +40,7 @@ from paperstruct.schema import (
     Document,
     SegmentType,
 )
+from paperstruct.table_models import ensure_table_model, table_model_available
 
 app = typer.Typer(
     name="paperstruct",
@@ -75,11 +76,19 @@ def _parse_analyze_options(
     ocr: str,
     ocr_lang: str,
     tables: bool,
+    table_model: str,
     formulas: bool,
 ) -> AnalyzeOptions:
     try:
         return AnalyzeOptions.model_validate(
-            {"layout": layout, "ocr": ocr, "ocr_lang": ocr_lang, "tables": tables, "formulas": formulas}
+            {
+                "layout": layout,
+                "ocr": ocr,
+                "ocr_lang": ocr_lang,
+                "tables": tables,
+                "table_model": table_model,
+                "formulas": formulas,
+            }
         )
     except ValidationError as exc:
         _option_error(exc)
@@ -185,13 +194,23 @@ def analyze_command(
     layout: str = typer.Option("pp-doclayout-v4", "--layout", help="Layout backend: pp-doclayout-v4 or heuristic."),
     ocr: str = typer.Option("auto", "--ocr", help="OCR mode: auto, always or never."),
     ocr_lang: str = typer.Option("auto", "--ocr-lang", help="OCR language code (auto, en, zh, ko, ja, fr, de, es, ...)."),
-    tables: bool = typer.Option(True, "--tables/--no-tables", help="Extract digital tables."),
+    tables: bool = typer.Option(True, "--tables/--no-tables", help="Extract tables."),
+    table_model: str = typer.Option(
+        "auto",
+        "--table-model",
+        help="Table structure model: auto (fallback), always or never (requires table extra).",
+    ),
     formulas: bool = typer.Option(True, "--formulas/--no-formulas", help="Recognise formulas (requires formula extra)."),
     json_output: bool = typer.Option(False, "--json", help="Print the full canonical document JSON to stdout."),
 ) -> None:
     """Analyse a PDF and print or save its structured document."""
     options = _parse_analyze_options(
-        layout=layout, ocr=ocr, ocr_lang=ocr_lang, tables=tables, formulas=formulas
+        layout=layout,
+        ocr=ocr,
+        ocr_lang=ocr_lang,
+        tables=tables,
+        table_model=table_model,
+        formulas=formulas,
     )
     to_stdout_json = json_output or (output is not None and str(output) == "-")
     use_progress = not to_stdout_json and _interactive()
@@ -222,6 +241,12 @@ def convert_command(
     layout: str = typer.Option("pp-doclayout-v4", "--layout", help="Layout backend when analysing a PDF."),
     ocr: str = typer.Option("auto", "--ocr", help="OCR mode when analysing a PDF."),
     ocr_lang: str = typer.Option("auto", "--ocr-lang", help="OCR language code when analysing a PDF."),
+    tables: bool = typer.Option(True, "--tables/--no-tables", help="Extract tables when analysing a PDF."),
+    table_model: str = typer.Option(
+        "auto",
+        "--table-model",
+        help="Table structure model when analysing a PDF: auto, always or never.",
+    ),
     formulas: bool = typer.Option(True, "--formulas/--no-formulas", help="Recognise formulas when analysing a PDF."),
     pdf: Path | None = typer.Option(None, "--pdf", exists=True, dir_okay=False, help="Original PDF for image crops when SOURCE is JSON."),
 ) -> None:
@@ -255,7 +280,12 @@ def convert_command(
                 stderr.print("[yellow]Note:[/yellow] no --pdf given; picture crops will be placeholders.")
         else:
             analyze_options = _parse_analyze_options(
-                layout=layout, ocr=ocr, ocr_lang=ocr_lang, tables=True, formulas=formulas
+                layout=layout,
+                ocr=ocr,
+                ocr_lang=ocr_lang,
+                tables=tables,
+                table_model=table_model,
+                formulas=formulas,
             )
             with _progress(_interactive()) as update:
                 document = analyze_pdf(source, analyze_options, progress=update)
@@ -390,7 +420,10 @@ def models_list_command(
 
 @models_app.command("download")
 def models_download_command(
-    name: str = typer.Argument("pp-doclayout-v4", help="Model to download: pp-doclayout-v4 or rapid-latex-ocr."),
+    name: str = typer.Argument(
+        "pp-doclayout-v4",
+        help="Model to download: pp-doclayout-v4, rapid-latex-ocr or table-model.",
+    ),
 ) -> None:
     """Download and verify a model into the user cache."""
     settings = get_settings()
@@ -411,8 +444,19 @@ def models_download_command(
                 update(100, "Done", "Models cached")
             total = sum(path.stat().st_size for path in paths.values())
             stdout.print(f"[green]Ready[/green] {len(paths)} files in {settings.model_dir / 'rapid-latex-ocr'} ({total / 1_000_000:.1f} MB)")
+        elif lower in {"table-model", "table", "slanet-plus", "rapid-table"}:
+            if not table_model_available():
+                _fail("Table extra is not installed. Run `uv sync --extra tables`.", code=2)
+            with _progress(_interactive()) as update:
+                update(10, "Downloading", "SLANet-Plus table model (~8 MB)")
+                path = ensure_table_model(settings)
+                update(100, "Done", "Model cached")
+            stdout.print(f"[green]Ready[/green] {path} ({path.stat().st_size / 1_000_000:.1f} MB)")
         else:
-            _fail(f"Unknown model {name!r}. Known: pp-doclayout-v4, rapid-latex-ocr.", code=2)
+            _fail(
+                f"Unknown model {name!r}. Known: pp-doclayout-v4, rapid-latex-ocr, table-model.",
+                code=2,
+            )
     except AppError as exc:
         _fail(exc.message, detail=exc.detail)
 
@@ -479,6 +523,13 @@ def doctor_command(
         "formula extra",
         formula_installed,
         "RapidLaTeXOCR available" if formula_installed else "optional: install with `uv sync --extra formula`",
+        required=False,
+    )
+    table_installed = table_model_available()
+    add(
+        "table model extra",
+        table_installed,
+        "RapidTable SLANet-Plus available" if table_installed else "optional: install with `uv sync --extra tables`",
         required=False,
     )
     ai_status = create_ai_provider(settings).status()

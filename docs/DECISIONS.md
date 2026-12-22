@@ -17,7 +17,7 @@ third-party numbers are labelled as such and were not trusted blindly.
 | Word extraction | `pdfplumber` (MIT) with real word boxes/styles and `x_tolerance=1.5`, plus `pypdf` (BSD) for outline/links/metadata | Avoids PyMuPDF's AGPL license; real per-word coordinates instead of approximated grids. |
 | Rasterisation | `pypdfium2` (Apache-2.0/BSD-3) | Fast PDFium rendering with no AGPL dependency; used for layout input, OCR, formulas and image crops. |
 | OCR | **RapidOCR 3.10** (PP-OCRv5 ONNX routing) | Pure ONNX, CPU/GPU, Chinese/English/Japanese in one default route; explicit ISO→PP-OCR mapping avoids the old Tesseract-code mismatch. Searchable PDF via invisible text overlay. |
-| Tables | `pdfplumber.find_tables()` (digital grids) + clean HTML generation | Zero extra model for digital PDFs; reliable on ruled tables. Scanned tables fall back to OCR text. |
+| Tables | `pdfplumber.find_tables()` (digital grids) + optional extra: **RapidTable SLANet-Plus** ONNX (~8 MB) | Zero extra model for digital tables; optional model reconstructs scanned/borderless tables in auto fallback or always mode, with OCR text preserved if unavailable. |
 | Formulas | Optional extra: **RapidLaTeXOCR** ONNX (171 MB cached, checksum pinned) | Keeps the default install small; LaTeX works on formula regions when enabled. |
 | Translation & assistant | Pluggable HTTP providers: Ollama (default), OpenAI, OpenRouter, OpenCode, Anthropic/Claude and generic OpenAI-compatible; `httpx` only, no SDKs | Local-first default, hosted providers explicitly configured server-side; degrades cleanly with 503 when the provider is unavailable. Keys never leave the server. |
 | Retrieval | In-process lexical BM25-style scoring over structured segment chunks | No vector DB or embedding model required; deterministic and fast; citations map to page + segment ids. |
@@ -145,9 +145,36 @@ CJK and Helvetica for Latin.
   time. False-positive tables from aligned text are rejected by requiring at
   least two rows with ≥2 populated cells. `table.pdf` round-trips the cell grid
   exactly; `test.pdf` produces no false table.
-- Scanned/complex tables: no heavy table model in v1; OCR text is preserved and
-  tables can be edited in the UI. This is a documented limit, not a hidden
-  fallback.
+- Optional table structure model (`[tables]` extra, RapidTable 3.0.2,
+  Apache-2.0 code): listens on layout-detected table regions and reconstructs
+  HTML using SLANet-Plus ONNX (`slanet-plus.onnx`, 7.8 MB, SHA-256 pinned
+  `d57a942a…`), downloaded lazily to `~/.cache/paperstruct/models/rapid-table`
+  rather than the package directory. RapidTable's internal RapidOCR is given
+  Paperstruct's language-routed OCR params so the same explicit ISO mapping is
+  preserved. Table crops are tight (padding hurt accuracy in testing), rendered
+  at ≥200 DPI when layout rendered at 150, and normalized by dropping empty
+  rows, promoting the first populated row to `<thead><th>`, preserving sanitized
+  `colspan`/`rowspan`, and extracting searchable TSV-like text into
+  `Segment.text`.
+- Table model modes: `auto` (default) runs only when the page used OCR or a
+  table region has no digital HTML; `always` runs on every detected table
+  region; `never` stays geometry/OCR-text only. Missing extra, download errors,
+  initialization failures and inference failures degrade with warnings and keep
+  existing text/HTML. Successful use records `analysis.table_model =
+  "slanet-plus"` and marks the table text source as OCR. The warning “no
+  detected table grid” is removed for tables the model resolves.
+- Measured on table fixtures (CPU ONNX Runtime, 28 logical cores, warm engine):
+  table crop recognition **0.35–0.44 s** per table; `table.pdf` crop returns the
+  exact expected grid; a rendered scanned copy of `table.pdf` analyzed through
+  PP-DocLayoutV4 + OCR + auto table model produces the structured table HTML
+  (`Column 1/2`, `Data 1A/1B`, `Data 2A/2B`) in ~3.8 s total. This is a
+  regression fixture measurement, not a broad table benchmark.
+- Limits: no table foundation model for arbitrary merged/rotated/handwritten
+  tables; model output is sanitized and editable in the UI. Without the extra,
+  scans keep OCR text and remain editable. The extra also declares
+  `opencv-python`; the uv `exclude-dependencies` rule prevents it from
+  overwriting the headless OpenCV used by RapidOCR, and both extras can be
+  installed together.
 - Formulas: optional `[formula]` extra. Why optional: RapidLaTeXOCR pulls ~171 MB
   of ONNX models plus tokenizers/OpenCV; default install stays lighter. It is
   lazy-loaded, cached in the user cache, checksum verified, and recognition
@@ -168,8 +195,10 @@ CJK and Helvetica for Latin.
 
 The old service used PyMuPDF, which is AGPL-3.0/commercial. Paperstruct keeps
 the core install permissive: `pdfplumber` + `pdfminer.six` (MIT), `pypdf` (BSD),
-`pypdfium2` (Apache-2.0/BSD-3), `reportlab` (BSD). The optional formula package
-brings `opencv-python` as a transitive dependency, not into the core install.
+`pypdfium2` (Apache-2.0/BSD-3), `reportlab` (BSD). The optional formula and
+table packages declare `opencv-python`; it is excluded in favour of
+`opencv-python-headless`, which is already required by RapidOCR and provides
+the same `cv2` module without conflicting wheel files.
 
 ## Conversion design
 
@@ -217,17 +246,19 @@ Latest measured run (CPU, 2026-12-22, `benchmarks/results/pp-doclayout-v4.json`)
   small documents and returns a persistent 202 Job for explicit async requests
   or documents above the configured sync page limit (default 12). Jobs expose
   status, progress, stage, result, and optional artifact; the UI polls.
+  `AnalyzeOptions` includes `table_model` (`auto|always|never`); `/info` reports
+  `capabilities.table_model` and whether the model is cached.
 - All long work runs through one SQLite-backed in-process worker (no Redis
   requirement); one connection per operation, WAL, lazy thread-safe model
   registry, per-request temp directories cleaned in `finally`.
 - Errors are `{error:{code,message,detail}, request_id}` with request ids echoed
   in `X-Request-ID`; 4xx for bad/encrypted/oversized PDFs, 503 with actionable
-  messages when Ollama or a model is unavailable.
+  messages when the configured AI provider or a model is unavailable.
 - UI: Svelte SPA, PDF.js canvas + SVG/HTML overlay, edit mode (move/resize/draw/
   delete/relabel/reading order), list/text inspector, live HTML preview,
-  export menu, options popover, library, OCR/translation controls, streaming
-  document chat with clickable citations and an opt-in AI review. One origin
-  serves API + built UI; no Gradio.
+  export menu, options popover (including table structure mode), library,
+  OCR/translation controls, streaming document chat with clickable citations
+  and an opt-in AI review. One origin serves API + built UI; no Gradio.
 - AI is optional and local-first by default: the active provider (Ollama or a
   configured hosted provider) is reported by `/info`; when unavailable, UI clearly
   disables chat/translation and shows the provider error. AI review caches suggestions
@@ -241,6 +272,8 @@ Latest measured run (CPU, 2026-12-22, `benchmarks/results/pp-doclayout-v4.json`)
 - No vector database/embeddings in v1; lexical retrieval over structured
   segments suffices and keeps install small. Easy to swap later behind the same
   `answer_question`/retrieval functions.
-- No scanned-table structure model; digital tables + OCR text only in v1.
+- No heavy table foundation model; SLANet-Plus is an optional ONNX structure
+  recognizer for table crops, with digital pdfplumber grids remaining the fast
+  default and OCR text fallback when unavailable.
 - PP-DocLayoutV4 graph runs batch 1; do not re-enable `page_batch_size` as model
   batching without re-validating the ONNX graph.

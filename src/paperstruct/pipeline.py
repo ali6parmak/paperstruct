@@ -25,7 +25,7 @@ from paperstruct.ingest import PageData, ingest_pdf, validate_pdf_file
 from paperstruct.layout import LayoutInput, get_backend
 from paperstruct.ocr import ocr_words_from_result, recognize_image
 from paperstruct.postprocess import BuiltPage, assign_heading_levels, build_page
-from paperstruct.render import crop_bbox
+from paperstruct.render import crop_bbox, render_page
 from paperstruct.schema import (
     AnalysisInfo,
     AnalyzeOptions,
@@ -33,6 +33,12 @@ from paperstruct.schema import (
     SegmentType,
     utc_now,
 )
+from paperstruct.table_models import (
+    TABLE_MODEL_NAME,
+    recognize_table,
+    table_model_available,
+)
+from paperstruct.tables import table_html_to_text
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +103,12 @@ def _run_pipeline(
 
     ocr_wanted = {page.number for page in ingested.pages if _needs_ocr(page, options.ocr)}
     formulas_enabled = options.formulas and formula_available()
+    table_model_installed = options.tables and table_model_available()
+    table_model_enabled = (
+        options.tables
+        and options.table_model != "never"
+        and table_model_installed
+    )
     base_dpi = settings.layout_dpi
     if formulas_enabled:
         base_dpi = max(base_dpi, 200)
@@ -107,6 +119,12 @@ def _run_pipeline(
     heading_sizes: dict[str, float] = {}
     ocr_pages: list[int] = []
     formula_disabled_warning_given = False
+    table_model_used = False
+    if options.tables and options.table_model == "always" and not table_model_installed:
+        warnings.append(
+            "Table structure model is not installed; using digital table extraction only. "
+            "Run `uv sync --extra tables` to enable it."
+        )
     batch_size = settings.page_batch_size
     done = 0
 
@@ -201,6 +219,62 @@ def _run_pipeline(
                             break
                         if latex:
                             segment.latex = latex
+                if table_model_enabled:
+                    table_image: Image.Image | None = None
+                    table_image_owned = False
+                    try:
+                        for segment in built.page.segments:
+                            if segment.type is not SegmentType.table:
+                                continue
+                            should_run = (
+                                options.table_model == "always"
+                                or working.ocr_used
+                                or not (segment.html or "").strip()
+                            )
+                            if not should_run:
+                                continue
+                            if table_image is None:
+                                if base_dpi >= 200:
+                                    table_image = image
+                                else:
+                                    table_image = render_page(
+                                        pdf_path,
+                                        working.number,
+                                        dpi=max(200, settings.ocr_dpi),
+                                    )
+                                    table_image_owned = True
+                            crop = crop_bbox(
+                                table_image, segment.bbox, working.width, working.height
+                            )
+                            if crop.width < 12 or crop.height < 12:
+                                continue
+                            try:
+                                html = recognize_table(
+                                    crop,
+                                    settings,
+                                    language=options.ocr_lang,
+                                )
+                            except ModelUnavailableError as exc:
+                                warnings.append(
+                                    f"Page {working.number}: table recognition skipped ({exc.message})."
+                                )
+                                table_model_enabled = False
+                                break
+                            if html:
+                                segment.html = html
+                                text = table_html_to_text(html)
+                                if text:
+                                    segment.text = text
+                                segment.text_source = "ocr"
+                                table_model_used = True
+                                fallback_warning = (
+                                    "A table region had no detected table grid; using its text as fallback."
+                                )
+                                if fallback_warning in warnings:
+                                    warnings.remove(fallback_warning)
+                    finally:
+                        if table_image_owned and table_image is not None:
+                            table_image.close()
                 cleaned = [
                     segment
                     for segment in built.page.segments
@@ -241,6 +315,7 @@ def _run_pipeline(
         ocr_pages=ocr_pages,
         warnings=warnings,
         heading_sizes=heading_sizes,
+        table_model=TABLE_MODEL_NAME if table_model_used else None,
         progress=progress,
     )
 
@@ -259,6 +334,7 @@ def _finalize_document(
     ocr_pages: list[int],
     warnings: list[str],
     heading_sizes: dict[str, float],
+    table_model: str | None,
     progress: ProgressCallback | None,
 ) -> Document:
     from paperstruct.schema import Page, TocEntry
@@ -280,6 +356,7 @@ def _finalize_document(
             device=device,
             duration_ms=int((time.perf_counter() - started) * 1000),
             ocr_pages=sorted(ocr_pages),
+            table_model=table_model,
             warnings=unique_warnings,
         ),
         created_at=utc_now(),

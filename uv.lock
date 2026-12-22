@@ -643,6 +643,9 @@ formula = [
 gpu = [
     { name = "onnxruntime-gpu" },
 ]
+tables = [
+    { name = "rapid-table" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -668,6 +671,7 @@ requires-dist = [
     { name = "pypdfium2", specifier = ">=5.0,<6" },
     { name = "python-multipart", specifier = ">=0.0.20,<1" },
     { name = "rapid-latex-ocr", marker = "extra == 'formula'", specifier = ">=0.0.9" },
+    { name = "rapid-table", marker = "extra == 'tables'", specifier = ">=3.0,<4" },
     { name = "rapidocr", specifier = ">=3.4,<4" },
     { name = "reportlab", specifier = ">=4.4,<6" },
     { name = "rich", specifier = ">=14,<16" },
@@ -675,7 +679,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.16,<1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.35,<1" },
 ]
-provides-extras = ["formula", "gpu"]
+provides-extras = ["formula", "tables", "gpu"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1033,6 +1037,22 @@ dependencies = [
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/05/a7/4582bc91c6afb95349cca6760309870eb9a0c56a127c76cd78efc0ee32f0/rapid_latex_ocr-0.0.9-py3-none-any.whl", hash = "sha256:241c51047618c2bf90d94165499f8afcb75b0057dd5623337a833fefa4ea8fb4", size = 11643, upload-time = "2024-11-03T14:23:16.871Z" },
+]
+
+[[package]]
+name = "rapid-table"
+version = "3.0.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "colorlog" },
+    { name = "numpy" },
+    { name = "omegaconf" },
+    { name = "onnxruntime" },
+    { name = "pillow" },
+    { name = "requests" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/01/f4/eab5fa9ac4b00b47fc2be7f9e5b49c048cb61e5818ee17130f28a49333e7/rapid_table-3.0.2-py3-none-any.whl", hash = "sha256:1781dc80b4ec72a37a9dd6b987f41849968d99394caa6a8827e3eea0a4d99110", size = 43273, upload-time = "2026-04-23T10:49:15.216Z" },
 ]
 
 [[package]]

@@ -256,10 +256,14 @@ def test_translation_preserves_structure_and_translates_tables(settings: Setting
     assert title.text == "ES: France Facts"
     assert body.text.startswith("ES: The capital of France")
     assert formula.latex == "E = mc^2" and formula.text == "E = mc^2"
-    assert "ES: Paris" in (table.html or "")
-    assert "<table>" in (table.html or "")
+    assert "<th>ES: City</th>" in (table.html or "")
+    assert "<th>ES: Country</th>" in (table.html or "")
+    assert "<td>ES: Paris</td>" in (table.html or "")
+    assert "<td>ES: France</td>" in (table.html or "")
+    assert "<thead><tr>" in (table.html or "") and "</th>" in (table.html or "")
     assert "ES: France Facts" in result.markdown
     assert "ES: France Facts" in result.html
+    assert "<th>ES: City</th>" in result.html
     assert result.document.pages[0].segments[0].text == "ES: France Facts"
     # Original document is unchanged (deep copy).
     assert doc.pages[0].segments[0].text == "France Facts"

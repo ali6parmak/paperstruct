@@ -90,6 +90,8 @@
   let ocrLanguages = $derived(info?.capabilities.ocr_languages ?? FALLBACK_LANGUAGES);
   let layoutBackends = $derived(info?.layout_backends ?? []);
   let formulaAvailable = $derived(info?.capabilities.formulas ?? false);
+  let tableModelAvailable = $derived(info?.capabilities.table_model ?? false);
+  let tableModelCached = $derived(info?.capabilities.table_model_cached ?? false);
   let ai = $derived(info?.ai ?? null);
   let aiReady = $derived(Boolean(ai?.ready));
   let busy = $derived(analyzing || ocrRunning || translating);
@@ -260,6 +262,25 @@
             <span>Recognise formulas <small>→ LaTeX</small></span>
           </label>
         </div>
+        {#if options.tables}
+          <label class="form-field">
+            <span>Table structure</span>
+            <select
+              class="select"
+              bind:value={options.table_model}
+              disabled={analyzing || !tableModelAvailable}
+            >
+              <option value="auto">Auto — digital grid, model fallback</option>
+              <option value="always">Always use table model</option>
+              <option value="never">Digital grid only</option>
+            </select>
+          </label>
+          {#if !tableModelAvailable}
+            <p class="field-note warn">Table structure model is not installed. Enable it with <code>uv sync --extra tables</code>.</p>
+          {:else if !tableModelCached && options.table_model !== 'never'}
+            <p class="field-note">The SLANet-Plus table model (~8 MB) downloads once on first use.</p>
+          {/if}
+        {/if}
         {#if !formulaAvailable}
           <p class="field-note warn">Formula recognition is not installed. Enable it with <code>uv sync --extra formula</code>.</p>
         {/if}

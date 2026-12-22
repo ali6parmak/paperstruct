@@ -168,6 +168,8 @@ export interface ServiceInfo {
     ocr: boolean;
     ocr_languages: OcrLanguage[];
     tables: boolean;
+    table_model: boolean;
+    table_model_cached: boolean;
     formulas: boolean;
     formula_models_cached: boolean;
     translation: boolean;
@@ -193,6 +195,7 @@ export interface AnalyzePayload {
   ocr: 'auto' | 'always' | 'never';
   ocr_lang: string;
   tables: boolean;
+  table_model: 'auto' | 'always' | 'never';
   formulas: boolean;
 }
 

@@ -9,6 +9,8 @@ This product includes software developed by third parties:
 - Reading-order decoding logic adapted from PaddleX / PP-DocLayoutV4-ONNX
   (Apache-2.0).
 - RapidOCR (Apache-2.0) and its bundled/derived PP-OCR models.
+- RapidTable (Apache-2.0) and the PaddleX SLANet-Plus ONNX table structure
+  model (subject to PaddlePaddle/PaddleX model terms).
 - PDF rendering by PDFium via pypdfium2 (Apache-2.0 / BSD-3-Clause).
 - PDF text extraction and table detection by pdfplumber / pdfminer.six (MIT).
 - PDF metadata, outline and annotation handling by pypdf (BSD-3-Clause).

@@ -113,12 +113,15 @@ def evaluate_case(
     layout: str,
     base_settings: Settings,
     no_ocr: bool,
+    table_model: str | None = None,
 ) -> dict[str, Any]:
     pdf_path = ROOT / case["pdf"]
     options_data = dict(case.get("analysis", {}))
     options_data["layout"] = layout
     if no_ocr:
         options_data["ocr"] = "never"
+    if table_model is not None:
+        options_data["table_model"] = table_model
     options = AnalyzeOptions(**options_data)
     runs = int(case.get("_runs", 1))
     durations: list[float] = []
@@ -277,6 +280,7 @@ def evaluate_case(
         "failures": failures,
         "warnings": document.analysis.warnings if document.analysis else [],
         "ocr_pages": document.analysis.ocr_pages if document.analysis else [],
+        "table_model": document.analysis.table_model if document.analysis else None,
         "backend": document.analysis.backend if document.analysis else None,
         "device": document.analysis.device if document.analysis else None,
         "model": document.analysis.model if document.analysis else None,
@@ -290,6 +294,12 @@ def main() -> int:
     parser.add_argument("--json", type=Path, default=None, help="Write full results JSON here.")
     parser.add_argument("--golden", type=Path, default=ROOT / "benchmarks/golden/cases.json")
     parser.add_argument("--no-ocr", action="store_true", help="Force OCR mode off for all cases.")
+    parser.add_argument(
+        "--table-model",
+        choices=["auto", "always", "never"],
+        default=None,
+        help="Override table structure model mode for all cases.",
+    )
     parser.add_argument("--only", action="append", default=None, help="Case id(s) to run.")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero if any case fails.")
     args = parser.parse_args()
@@ -312,6 +322,7 @@ def main() -> int:
                 layout=args.layout,
                 base_settings=base_settings,
                 no_ocr=args.no_ocr,
+                table_model=args.table_model,
             )
         except Exception as exc:
             result = {
