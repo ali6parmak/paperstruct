@@ -10,6 +10,8 @@ import io
 import logging
 import threading
 import time
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -321,6 +323,51 @@ def words_to_ocr_lines(words: list[Word]) -> list[OcrLine]:
         OcrLine(text=word.text, bbox=word.bbox, confidence=word.confidence or 0.0)
         for word in words
     ]
+
+
+def run_ocr_pdf(
+    pdf_path: str | Path,
+    language: str = "en",
+    *,
+    dpi: int = 200,
+    threads: int = 4,
+    progress: Callable[[float, str, str], None] | None = None,
+) -> OcrDocumentResult:
+    """OCR every page of a PDF into a document result in page points."""
+    import pdfplumber
+
+    from paperstruct.render import page_count, render_page
+
+    # Validate language before rendering anything.
+    resolve_ocr_language(language)
+    total_pages = page_count(pdf_path)
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        sizes = [(float(page.width), float(page.height)) for page in pdf.pages]
+    started = time.perf_counter()
+    pages: list[OcrPageResult] = []
+    for index in range(1, total_pages + 1):
+        if progress is not None:
+            with suppress(Exception):
+                progress(5 + 85 * (index - 1) / max(1, total_pages), "OCR", f"Recognising page {index} of {total_pages}")
+        image = render_page(pdf_path, index, dpi=dpi)
+        image_result = recognize_image(image, language, threads=threads)
+        width, height = sizes[index - 1]
+        pages.append(
+            ocr_page_result_from_image(
+                image_result,
+                page_number=index,
+                page_width=width,
+                page_height=height,
+            )
+        )
+    if progress is not None:
+        with suppress(Exception):
+            progress(95, "OCR", "OCR complete")
+    return OcrDocumentResult(
+        language=language,
+        pages=pages,
+        duration_ms=int((time.perf_counter() - started) * 1000),
+    )
 
 
 # ---------------------------------------------------------------------------

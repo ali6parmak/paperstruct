@@ -1,0 +1,363 @@
+from __future__ import annotations
+
+import io
+import time
+import zipfile
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from paperstruct.api import create_app
+from paperstruct.config import Settings
+
+
+def make_client(tmp_path: Path, **overrides: object) -> tuple[TestClient, Settings, object]:
+    defaults: dict[str, object] = {
+        "data_dir": tmp_path / "data",
+        "cache_dir": tmp_path / "cache",
+        "ollama_url": "http://127.0.0.1:9",
+        "web_dist": tmp_path / "web",
+        "page_batch_size": 2,
+    }
+    defaults.update(overrides)
+    settings = Settings(**defaults)  # type: ignore[arg-type]
+    app = create_app(settings)
+    client = TestClient(app)
+    return client, settings, app
+
+
+def upload(client: TestClient, source: Path | bytes, filename: str = "document.pdf"):
+    data = source.read_bytes() if isinstance(source, Path) else source
+    return client.post("/api/v1/documents", files={"file": (filename, data, "application/pdf")})
+
+
+def heuristic_body(**overrides: object) -> dict[str, object]:
+    body: dict[str, object] = {"layout": "heuristic", "ocr": "never", "formulas": False}
+    body.update(overrides)
+    return body
+
+
+def wait_job(client: TestClient, job_id: str, timeout: float = 20.0) -> dict[str, object]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        response = client.get(f"/api/v1/jobs/{job_id}")
+        assert response.status_code == 200
+        job = response.json()
+        if job["status"] in {"succeeded", "failed", "cancelled"}:
+            return job
+        time.sleep(0.05)
+    raise AssertionError(f"Job {job_id} did not finish within {timeout}s")
+
+
+@pytest.fixture
+def api(tmp_path: Path):
+    client, settings, app = make_client(tmp_path)
+    with client:
+        yield client, settings, app
+    client.close()
+
+
+def test_health_info_models_and_request_ids(api) -> None:
+    client, _settings, _app = api
+    health = client.get("/api/v1/health", headers={"X-Request-ID": "req-abc"})
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+    assert health.headers["X-Request-ID"] == "req-abc"
+    health2 = client.get("/api/v1/health")
+    assert health2.headers["X-Request-ID"]
+
+    info = client.get("/api/v1/info")
+    assert info.status_code == 200
+    data = info.json()
+    assert data["name"] == "paperstruct"
+    assert data["schema_version"] == "1.0"
+    assert {entry["name"] for entry in data["layout_backends"]} == {"pp-doclayout-v4", "heuristic"}
+    assert data["capabilities"]["ocr"] is True
+    assert data["ollama"]["available"] is False
+    assert data["limits"]["max_upload_mb"] >= 1
+    assert data["ui_available"] is False
+
+    models = client.get("/api/v1/models").json()
+    assert any(model["name"] == "pp-doclayout-v4" for model in models["models"])
+
+    root = client.get("/")
+    assert root.status_code == 200 and root.json()["name"] == "Paperstruct"
+    assert client.get("/docs").status_code == 200
+    schema = client.get("/openapi.json").json()
+    assert "/api/v1/documents/{document_id}/analyze" in schema["paths"]
+
+
+def test_upload_validation_and_not_analyzed_errors(api, fixtures: Path) -> None:
+    client, _settings, _app = api
+    bad = upload(client, fixtures / "error.pdf", "broken.pdf")
+    assert bad.status_code == 422
+    payload = bad.json()
+    assert payload["error"]["code"] == "invalid_pdf"
+    assert payload["request_id"] == bad.headers["X-Request-ID"]
+
+    empty = upload(client, b"", "empty.pdf")
+    assert empty.status_code == 422 and empty.json()["error"]["code"] == "invalid_pdf"
+
+    valid = upload(client, fixtures / "test.pdf", "test.pdf")
+    assert valid.status_code == 201
+    record = valid.json()
+    document_id = record["id"]
+    assert record["filename"] == "test.pdf"
+    assert record["page_count"] == 1
+    assert record["status"] == "uploaded" and record["analyzed"] is False
+
+    not_ready = client.get(f"/api/v1/documents/{document_id}")
+    assert not_ready.status_code == 409
+    assert not_ready.json()["error"]["code"] == "document_not_analyzed"
+    convert_not_ready = client.post(f"/api/v1/documents/{document_id}/convert", json={"format": "markdown"})
+    assert convert_not_ready.status_code == 409
+
+    missing = client.post("/api/v1/documents/does-not-exist/analyze", json=heuristic_body())
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "document_not_found"
+
+    listing = client.get("/api/v1/documents").json()
+    assert listing["total"] == 1 and listing["documents"][0]["id"] == document_id
+
+
+def test_upload_limits(tmp_path: Path, fixtures: Path) -> None:
+    client, _settings, _app = make_client(tmp_path, max_upload_mb=1, max_pages=2)
+    with client:
+        too_big = upload(client, b"%PDF-1.4\n" + b"0" * (1024 * 1024 + 10), "big.pdf")
+        assert too_big.status_code == 413
+        assert too_big.json()["error"]["code"] == "file_too_large"
+        too_many_pages = upload(client, fixtures / "some_empty_pages.pdf", "many.pdf")
+        assert too_many_pages.status_code == 422
+        assert too_many_pages.json()["error"]["code"] == "too_many_pages"
+
+
+def test_sync_analyze_page_images_edit_and_export(api, fixtures: Path) -> None:
+    client, _settings, _app = api
+    uploaded = upload(client, fixtures / "test.pdf", "test.pdf").json()
+    document_id = uploaded["id"]
+
+    analyzed = client.post(f"/api/v1/documents/{document_id}/analyze", json=heuristic_body())
+    assert analyzed.status_code == 200, analyzed.text
+    document = analyzed.json()
+    assert document["id"] == document_id
+    assert document["page_count"] == 1
+    assert document["title"] == "Document Big Centered Title"
+    assert document["pages"][0]["image"] == f"/api/v1/documents/{document_id}/pages/1/image"
+    assert any(segment["type"] == "list_item" for segment in document["pages"][0]["segments"])
+
+    fetched = client.get(f"/api/v1/documents/{document_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["title"] == "Document Big Centered Title"
+
+    pdf_response = client.get(f"/api/v1/documents/{document_id}/pdf")
+    assert pdf_response.status_code == 200
+    assert pdf_response.headers["content-type"] == "application/pdf"
+    assert pdf_response.content.startswith(b"%PDF-")
+
+    image = client.get(f"/api/v1/documents/{document_id}/pages/1/image?dpi=96&format=png")
+    assert image.status_code == 200
+    assert image.headers["content-type"] == "image/png"
+    assert image.content.startswith(b"\x89PNG")
+    jpeg = client.get(f"/api/v1/documents/{document_id}/pages/1/image")
+    assert jpeg.headers["content-type"] == "image/jpeg" and jpeg.content.startswith(b"\xff\xd8")
+    missing_page = client.get(f"/api/v1/documents/{document_id}/pages/9/image")
+    assert missing_page.status_code == 404 and missing_page.json()["error"]["code"] == "page_not_found"
+
+    markdown = client.post(f"/api/v1/documents/{document_id}/convert", json={"format": "markdown", "toc": True})
+    assert markdown.status_code == 200
+    assert markdown.headers["content-type"].startswith("text/markdown")
+    assert "attachment; filename=\"test.md\"" in markdown.headers["content-disposition"]
+    assert "# Document Big Centered Title" in markdown.text
+    assert "- FORMULA" in markdown.text
+
+    html = client.post(f"/api/v1/documents/{document_id}/convert?format=html", json={})
+    assert html.status_code == 200 and html.headers["content-type"].startswith("text/html")
+    assert "<!doctype html>" in html.text
+    as_json = client.post(f"/api/v1/documents/{document_id}/convert", json={"format": "json"})
+    assert as_json.status_code == 200 and as_json.json()["title"] == "Document Big Centered Title"
+    bundle = client.post(f"/api/v1/documents/{document_id}/convert", json={"format": "zip"})
+    assert bundle.status_code == 200 and bundle.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(bundle.content)) as archive:
+        names = set(archive.namelist())
+    assert {"test.md", "test.html", "test.json"} <= names
+
+    # Edit the canonical document (including computed fields in the payload).
+    edited = fetched.json()
+    edited["pages"][0]["segments"][0]["text"] = "Edited Centered Title"
+    edited["pages"][0]["segments"].pop()
+    put = client.put(f"/api/v1/documents/{document_id}", json=edited)
+    assert put.status_code == 200, put.text
+    assert put.json()["title"] == "Edited Centered Title"
+    assert len(put.json()["pages"][0]["segments"]) == len(edited["pages"][0]["segments"])
+    assert client.get(f"/api/v1/documents/{document_id}").json()["title"] == "Edited Centered Title"
+    edited_markdown = client.post(f"/api/v1/documents/{document_id}/convert", json={"format": "markdown"})
+    assert "# Edited Centered Title" in edited_markdown.text
+
+    wrong = dict(edited, id="some-other-id")
+    mismatch = client.put(f"/api/v1/documents/{document_id}", json=wrong)
+    assert mismatch.status_code == 422 and mismatch.json()["error"]["code"] == "document_id_mismatch"
+
+
+def test_background_analyze_job_and_cancel(api, fixtures: Path) -> None:
+    client, _settings, _app = api
+    document_id = upload(client, fixtures / "table.pdf", "table.pdf").json()["id"]
+    response = client.post(
+        f"/api/v1/documents/{document_id}/analyze?async=true", json=heuristic_body()
+    )
+    assert response.status_code == 202
+    job = response.json()
+    assert job["id"] and response.headers["location"] == f"/api/v1/jobs/{job['id']}"
+    finished = wait_job(client, job["id"])
+    assert finished["status"] == "succeeded", finished
+    assert finished["progress"] == 100
+    assert finished["result"]["page_count"] == 1
+    assert finished["result"]["pages"][0]["segments"][0]["type"] == "table"
+    assert finished["error"] is None
+
+    document = client.get(f"/api/v1/documents/{document_id}")
+    assert document.status_code == 200
+
+    jobs = client.get("/api/v1/jobs", params={"document_id": document_id}).json()
+    assert jobs["total"] >= 1
+
+    ghost = client.get("/api/v1/jobs/missing-job")
+    assert ghost.status_code == 404 and ghost.json()["error"]["code"] == "job_not_found"
+    no_artifact = client.get(f"/api/v1/jobs/{job['id']}/artifact")
+    assert no_artifact.status_code == 404 and no_artifact.json()["error"]["code"] == "artifact_not_found"
+
+    # Queued jobs can be cancelled.
+    queued = _app.state.storage.create_job(document_id, "ocr", {"lang": "en"})  # type: ignore[attr-defined]
+    cancelled = client.post(f"/api/v1/jobs/{queued.id}/cancel")
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+
+
+def test_auto_async_for_documents_over_sync_limit(tmp_path: Path, fixtures: Path) -> None:
+    client, _settings, _app = make_client(tmp_path, sync_page_limit=1)
+    with client:
+        document_id = upload(client, fixtures / "some_empty_pages.pdf", "sparse.pdf").json()["id"]
+        response = client.post(f"/api/v1/documents/{document_id}/analyze", json=heuristic_body())
+        assert response.status_code == 202
+        finished = wait_job(client, response.json()["id"], timeout=30)
+        assert finished["status"] == "succeeded"
+        assert finished["result"]["page_count"] == 5
+
+
+def test_ai_endpoints_degrade_when_ollama_unavailable(api, fixtures: Path) -> None:
+    client, _settings, _app = api
+    document_id = upload(client, fixtures / "test.pdf", "test.pdf").json()["id"]
+    client.post(f"/api/v1/documents/{document_id}/analyze", json=heuristic_body())
+
+    chat = client.post(f"/api/v1/documents/{document_id}/chat", json={"question": "What is this?"})
+    assert chat.status_code == 503
+    assert chat.json()["error"]["code"] == "ai_unavailable"
+    stream = client.post(f"/api/v1/documents/{document_id}/chat/stream", json={"question": "What is this?"})
+    assert stream.status_code == 503 and stream.json()["error"]["code"] == "ai_unavailable"
+    translate = client.post(f"/api/v1/documents/{document_id}/translate", json={"target_lang": "es"})
+    assert translate.status_code == 503 and translate.json()["error"]["code"] == "ai_unavailable"
+    review = client.post(f"/api/v1/documents/{document_id}/ai/review", json={})
+    assert review.status_code == 503 and review.json()["error"]["code"] == "ai_unavailable"
+
+    bad_lang = client.post(f"/api/v1/documents/{document_id}/translate", json={"target_lang": "../../x"})
+    assert bad_lang.status_code == 422 and bad_lang.json()["error"]["code"] == "invalid_language"
+    bad_ocr_lang = client.post(f"/api/v1/documents/{document_id}/ocr", json={"lang": "klingon"})
+    assert bad_ocr_lang.status_code == 422 and bad_ocr_lang.json()["error"]["code"] == "invalid_language"
+
+
+def test_delete_document_and_not_found(api, fixtures: Path) -> None:
+    client, _settings, _app = api
+    document_id = upload(client, fixtures / "test.pdf").json()["id"]
+    client.post(f"/api/v1/documents/{document_id}/analyze", json=heuristic_body())
+    deleted = client.delete(f"/api/v1/documents/{document_id}")
+    assert deleted.status_code == 204 and deleted.content == b""
+    gone = client.get(f"/api/v1/documents/{document_id}")
+    assert gone.status_code == 404 and gone.json()["error"]["code"] == "document_not_found"
+    assert client.get("/api/v1/documents").json()["total"] == 0
+    assert client.delete(f"/api/v1/documents/{document_id}").status_code == 404
+
+
+def test_validation_error_envelope_and_unknown_routes(api) -> None:
+    client, _settings, _app = api
+    response = client.post(
+        "/api/v1/documents",
+        files={"file": ("test.pdf", b"%PDF", "application/pdf")},
+    )
+    assert response.status_code == 422 and response.json()["error"]["code"] == "invalid_pdf"
+
+    request_id = "client-supplied-42"
+    invalid = client.post(
+        "/api/v1/documents/nope/analyze",
+        content="{bad json",
+        headers={"Content-Type": "application/json", "X-Request-ID": request_id},
+    )
+    # Document existence is checked inside the route, but malformed JSON is rejected first.
+    assert invalid.status_code == 422
+    payload = invalid.json()
+    assert payload["error"]["code"] == "validation_error"
+    assert payload["request_id"] == request_id
+    assert invalid.headers["X-Request-ID"] == request_id
+
+    unknown_api = client.get("/api/v1/does-not-exist")
+    assert unknown_api.status_code == 404 and unknown_api.json()["error"]["code"] == "not_found"
+    unknown_web = client.get("/no-such-page")
+    assert unknown_web.status_code == 404
+
+
+def test_invalid_layout_option_returns_validation_error(api, fixtures: Path) -> None:
+    client, _settings, _app = api
+    document_id = upload(client, fixtures / "test.pdf").json()["id"]
+    response = client.post(
+        f"/api/v1/documents/{document_id}/analyze",
+        json={"layout": "wizard", "ocr": "never"},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_ocr_job_creates_searchable_pdf(tmp_path: Path, fixtures: Path) -> None:
+    import pdfplumber
+
+    client, _settings, _app = make_client(tmp_path)
+    with client:
+        document_id = upload(client, fixtures / "ocr-sample-english.pdf", "scan.pdf").json()["id"]
+        response = client.post(f"/api/v1/documents/{document_id}/ocr", json={"lang": "en"})
+        assert response.status_code == 202
+        job = wait_job(client, response.json()["id"], timeout=90)
+        assert job["status"] == "succeeded", job
+        assert job["artifact_url"]
+        assert job["result"]["language"] == "en"
+        assert job["result"]["pages"][0]["lines"]
+        artifact = client.get(job["artifact_url"])
+        assert artifact.status_code == 200
+        assert artifact.headers["content-type"] == "application/pdf"
+        assert artifact.content.startswith(b"%PDF-")
+        with pdfplumber.open(io.BytesIO(artifact.content)) as pdf:
+            text = " ".join((page.extract_text() or "") for page in pdf.pages)
+        assert "Test text OCR" in text.replace("\n", " ")
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_neural_analyze_job_via_api(tmp_path: Path, fixtures: Path) -> None:
+    # Reuse the user cache so slow tests do not re-download the layout model.
+    from platformdirs import user_cache_dir
+
+    client, _settings, _app = make_client(
+        tmp_path,
+        cache_dir=Path(user_cache_dir("paperstruct", "paperstruct")),
+    )
+    with client:
+        document_id = upload(client, fixtures / "test.pdf", "test.pdf").json()["id"]
+        response = client.post(
+            f"/api/v1/documents/{document_id}/analyze?async=true",
+            json={"ocr": "never", "formulas": False},
+        )
+        assert response.status_code == 202
+        job = wait_job(client, response.json()["id"], timeout=120)
+        assert job["status"] == "succeeded", job
+        result = job["result"]
+        assert result["analysis"]["backend"] == "pp-doclayout-v4"
+        assert result["title"] == "Document Big Centered Title"
+        assert any(seg["type"] == "list_item" for seg in result["pages"][0]["segments"])

@@ -40,7 +40,7 @@ _FORMULA_FILES: dict[str, tuple[str, str]] = {
 }
 _DOWNLOAD_LOCK = threading.Lock()
 _ENGINE_LOCK = threading.Lock()
-_ENGINES: dict[str, Any] = {}
+_ENGINES: dict[str, tuple[Any, threading.Lock]] = {}
 
 
 def formula_available() -> bool:
@@ -118,9 +118,9 @@ def ensure_formula_models(settings: Settings) -> dict[str, Path]:
 def _get_engine(settings: Settings) -> Any:
     key = str(formula_model_dir(settings))
     with _ENGINE_LOCK:
-        engine = _ENGINES.get(key)
-        if engine is not None:
-            return engine
+        slot = _ENGINES.get(key)
+        if slot is not None:
+            return slot
         paths = ensure_formula_models(settings)
         try:
             from rapid_latex_ocr import LaTeXOCR
@@ -135,8 +135,9 @@ def _get_engine(settings: Settings) -> Any:
             )
         except Exception as exc:
             raise ModelUnavailableError(f"Could not load formula model: {exc}") from exc
-        _ENGINES[key] = engine
-        return engine
+        slot = (engine, threading.Lock())
+        _ENGINES[key] = slot
+        return slot
 
 
 def recognize_formula(image: Image.Image, settings: Settings) -> str | None:
@@ -144,11 +145,12 @@ def recognize_formula(image: Image.Image, settings: Settings) -> str | None:
     if not formula_available():
         return None
     try:
-        engine = _get_engine(settings)
+        engine, lock = _get_engine(settings)
         rgb = image.convert("RGB")
         import numpy as np
 
-        result = engine(np.asarray(rgb)[:, :, ::-1].copy())
+        with lock:
+            result = engine(np.asarray(rgb))
     except ModelUnavailableError:
         raise
     except Exception as exc:
