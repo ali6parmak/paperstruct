@@ -11,9 +11,12 @@
   import {
     ApiError,
     convertDocument,
+    deleteTranslation,
     downloadBlob,
     getDocument,
+    getJob,
     getTranslation,
+    listJobs,
     listTranslations,
     putDocument,
     startAnalysis,
@@ -23,6 +26,7 @@
     AnalyzePayload,
     BBox,
     DocumentData,
+    Job,
     Notify,
     Segment,
     SegmentType,
@@ -68,6 +72,9 @@
   let translationsLoading = $state(false);
   let translationsError = $state('');
   let openingTranslationId = $state<string | null>(null);
+  let deletingTranslationId = $state<string | null>(null);
+  let recoveringTranslation = $state<Job | null>(null);
+  let recoveryStopped = false;
 
   let previewHtml = $state('');
   let previewLoading = $state(false);
@@ -130,6 +137,21 @@
     void refreshTranslations(true);
   }
 
+  async function deleteSavedTranslation(item: TranslationSummary): Promise<void> {
+    if (deletingTranslationId) return;
+    if (!window.confirm(`Delete the saved ${item.language_name} translation?`)) return;
+    deletingTranslationId = item.id;
+    try {
+      await deleteTranslation(working.id, item.id);
+      translations = translations.filter((translation) => translation.id !== item.id);
+      notify(`${item.language_name} translation deleted.`, 'success');
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      deletingTranslationId = null;
+    }
+  }
+
   async function openSavedTranslation(item: TranslationSummary): Promise<void> {
     if (openingTranslationId) return;
     openingTranslationId = item.id;
@@ -143,8 +165,62 @@
     }
   }
 
+  async function followRecoveredTranslation(jobId: string): Promise<void> {
+    while (!recoveryStopped) {
+      let job: Job;
+      try {
+        job = await getJob(jobId);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+          recoveringTranslation = null;
+          return;
+        }
+        // The service may be restarting between polls; keep watching this job id.
+        await new Promise((resolve) => window.setTimeout(resolve, 1200));
+        continue;
+      }
+      recoveringTranslation = job;
+      if (job.document_id && job.document_id !== working.id) {
+        recoveringTranslation = null;
+        return;
+      }
+      if (job.status === 'queued' || job.status === 'running') {
+        await new Promise((resolve) => window.setTimeout(resolve, 800));
+        continue;
+      }
+      recoveringTranslation = null;
+      if (job.status === 'succeeded' && job.result) {
+        translationResult = job.result as TranslationResult;
+        void refreshTranslations();
+        notify('Recovered translation is ready.', 'success');
+      } else if (job.status === 'failed') {
+        notify(job.error?.message ?? 'Translation failed.', 'error');
+      }
+      return;
+    }
+  }
+
+  async function resumeActiveTranslation(): Promise<void> {
+    try {
+      const result = await listJobs(working.id, true, 20);
+      const job = result.jobs.find(
+        (item) => item.kind === 'translate' && (item.status === 'queued' || item.status === 'running'),
+      );
+      if (job) {
+        recoveringTranslation = job;
+        void followRecoveredTranslation(job.id);
+      }
+    } catch {
+      // Background recovery is best-effort; normal workspace loading is unaffected.
+    }
+  }
+
   onMount(() => {
     void refreshTranslations();
+    void resumeActiveTranslation();
+    return () => {
+      recoveryStopped = true;
+    };
   });
 
   function markDirty() {
@@ -583,6 +659,21 @@
         {/if}
       </div>
 
+      {#if recoveringTranslation}
+        <div
+          class="recovery-pill"
+          role="status"
+          aria-live="polite"
+          title={recoveringTranslation.message || recoveringTranslation.stage || 'Translation in progress'}
+        >
+          <Icon name="loader" size={13} class="spinner" />
+          <span>
+            {recoveringTranslation.status === 'queued'
+              ? 'Translation queued'
+              : `Translating ${Math.round(recoveringTranslation.progress)}%`}
+          </span>
+        </div>
+      {/if}
       <button class="btn btn-sm translations-btn" onclick={openTranslations} title="Saved translations" aria-label="Saved translations">
         <Icon name="languages" size={14} />
         <span>Translations</span>
@@ -699,7 +790,9 @@
       loading={translationsLoading}
       error={translationsError}
       openingId={openingTranslationId}
+      deletingId={deletingTranslationId}
       onOpen={(item) => void openSavedTranslation(item)}
+      onDelete={(item) => void deleteSavedTranslation(item)}
       onRefresh={() => void refreshTranslations(true)}
       onClose={() => (translationsOpen = false)}
     />
@@ -846,6 +939,19 @@
   }
   .back-btn {
     margin-left: 3px;
+  }
+  .recovery-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 9px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+    background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+    color: var(--accent);
+    font-size: 10.5px;
+    font-weight: 650;
+    white-space: nowrap;
   }
   .translations-btn {
     gap: 6px;

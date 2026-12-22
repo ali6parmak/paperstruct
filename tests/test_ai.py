@@ -26,6 +26,7 @@ from paperstruct.providers import (
     create_ai_provider,
 )
 from paperstruct.schema import BBox, Document, Page, Segment, SegmentType
+from paperstruct.storage import Storage
 
 
 def make_doc() -> Document:
@@ -416,6 +417,83 @@ def test_translation_batches_long_documents(settings: Settings) -> None:
     assert result.target_lang == "french" and result.language_name == "French"
     assert len(fake.chat_calls) > 1
     assert all(segment.text.startswith("ES: ") for segment in result.document.pages[0].segments)
+
+
+class BatchTranslator:
+    provider_id = "openai"
+    display_name = "Batch fake"
+    remote = True
+    base_url = "https://fake.example/v1"
+
+    def __init__(self, *, fail_at: int | None = None) -> None:
+        self.fail_at = fail_at
+        self.calls: list[list[str]] = []
+
+    def status(self) -> dict[str, Any]:
+        return {}
+
+    def list_models(self) -> list[str]:
+        return ["fake-model"]
+
+    def resolve_model(self, requested: str | None = None) -> str:
+        return requested or "fake-model"
+
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        model: str,
+        *,
+        format: str | None = None,
+        temperature: float = 0.1,
+        timeout: float | None = None,
+    ) -> str:
+        content = messages[-1]["content"]
+        mapping = json.loads(content.split("\n\n", 1)[-1])
+        texts = [str(value) for value in mapping.values()]
+        self.calls.append(texts)
+        if self.fail_at is not None and len(self.calls) == self.fail_at:
+            raise AiModelError("simulated provider interruption", code="translation_failed", status_code=502)
+        return json.dumps(
+            {key: f"ES {value}" for key, value in mapping.items()},
+            ensure_ascii=False,
+        )
+
+
+def test_translation_cache_resumes_after_interrupted_batch(settings: Settings) -> None:
+    storage = Storage(settings)
+    segments = [
+        Segment(
+            id=f"p1-s{index}",
+            page=1,
+            type=SegmentType.text,
+            bbox=BBox(x0=10, y0=10 + index * 20, x1=500, y1=25 + index * 20),
+            text=f"Paragraph {index}. " + ("word " * 30),
+            reading_order=index,
+        )
+        for index in range(28)
+    ]
+    doc = Document(id="cached", filename="cached.pdf", pages=[Page(number=1, width=600, height=1200, segments=segments)])
+
+    first = BatchTranslator(fail_at=2)
+    with pytest.raises(AiModelError):
+        translate_document(doc, "es", first, cache=storage)  # type: ignore[arg-type]
+    assert len(first.calls) == 2
+    completed_before_failure = set(first.calls[0])
+
+    second = BatchTranslator()
+    result = translate_document(doc, "es", second, cache=storage)  # type: ignore[arg-type]
+    sent_after_resume = {text for call in second.calls for text in call}
+    assert completed_before_failure.isdisjoint(sent_after_resume)
+    assert len(completed_before_failure) + len(sent_after_resume) == len(segments)
+    assert all(segment.text.startswith("ES ") for segment in result.document.pages[0].segments)
+
+    third = BatchTranslator()
+    translate_document(doc, "es", third, cache=storage)  # type: ignore[arg-type]
+    assert third.calls == []
+
+    other_language = BatchTranslator()
+    translate_document(doc, "fr", other_language, cache=storage)  # type: ignore[arg-type]
+    assert other_language.calls
 
 
 def test_translation_rejects_invalid_language(settings: Settings) -> None:

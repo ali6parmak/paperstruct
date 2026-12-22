@@ -173,6 +173,11 @@ class Storage:
                 );
                 CREATE INDEX IF NOT EXISTS idx_translations_document
                     ON translations(document_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS translation_cache (
+                    key TEXT PRIMARY KEY,
+                    translated TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -592,6 +597,16 @@ class Storage:
             for row in rows
         ]
 
+    def delete_translation(self, document_id: str, translation_id: str) -> None:
+        self.get_document_record(document_id)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM translations WHERE id = ? AND document_id = ?",
+                (translation_id, document_id),
+            )
+        if cursor.rowcount == 0:
+            raise TranslationNotFoundError(f"Translation {translation_id!r} was not found.")
+
     def get_translation(self, document_id: str, translation_id: str) -> StoredTranslation:
         self.get_document_record(document_id)
         with self._connect() as connection:
@@ -612,6 +627,46 @@ class Storage:
             html=row["html"],
             document=Document.model_validate_json(row["document_json"]),
         )
+
+    def get_cached_translations(self, keys: list[str]) -> dict[str, str]:
+        """Return cached translation text for the requested content-addressed keys."""
+        unique = list(dict.fromkeys(keys))
+        found: dict[str, str] = {}
+        with self._connect() as connection:
+            for offset in range(0, len(unique), 500):
+                chunk = unique[offset : offset + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = connection.execute(
+                    f"SELECT key, translated FROM translation_cache WHERE key IN ({placeholders})",
+                    chunk,
+                ).fetchall()
+                for row in rows:
+                    found[row["key"]] = row["translated"]
+        return found
+
+    def put_cached_translations(self, entries: dict[str, str]) -> None:
+        """Persist completed batch translations so interrupted runs can resume cheaply."""
+        if not entries:
+            return
+        now = _now()
+        rows = list(entries.items())
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                for offset in range(0, len(rows), 500):
+                    chunk = rows[offset : offset + 500]
+                    connection.executemany(
+                        """
+                        INSERT INTO translation_cache (key, translated, created_at)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(key) DO UPDATE SET translated = excluded.translated, created_at = excluded.created_at
+                        """,
+                        [(key, value, now) for key, value in chunk],
+                    )
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
 
     # ----------------------------------------------------------------------- cache
 

@@ -157,6 +157,19 @@ export function getJob(id: string): Promise<Job> {
   return request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}`);
 }
 
+export function listJobs(
+  documentId: string,
+  activeOnly = false,
+  limit = 30,
+): Promise<{ jobs: Job[]; total: number }> {
+  const params = new URLSearchParams({
+    document_id: documentId,
+    active: String(activeOnly),
+    limit: String(limit),
+  });
+  return request(`/api/v1/jobs?${params.toString()}`);
+}
+
 export function cancelJob(id: string): Promise<Job> {
   return request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
 }
@@ -257,6 +270,13 @@ export function listTranslations(
 export function getTranslation(id: string, translationId: string): Promise<TranslationResult> {
   return request<TranslationResult>(
     `/api/v1/documents/${encodeURIComponent(id)}/translations/${encodeURIComponent(translationId)}`,
+  );
+}
+
+export function deleteTranslation(id: string, translationId: string): Promise<void> {
+  return request<void>(
+    `/api/v1/documents/${encodeURIComponent(id)}/translations/${encodeURIComponent(translationId)}`,
+    { method: 'DELETE' },
   );
 }
 

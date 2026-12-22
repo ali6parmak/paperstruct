@@ -118,6 +118,7 @@ def _handle_translate(ctx: JobContext) -> HandlerResult:
         client,
         model=str(model) if model else None,
         pdf_path=str(source),
+        cache=ctx.storage,
         progress=ctx.progress,
     )
     saved = persist_translation(ctx.storage, document_id, result)

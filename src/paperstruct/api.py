@@ -564,6 +564,7 @@ def create_app(settings: Settings | None = None, *, ai_provider: AIProvider | No
             provider,
             model=resolved_model,
             pdf_path=str(source),
+            cache=storage,
         )
         saved = await run_in_threadpool(persist_translation, storage, document_id, result)
         return JSONResponse(saved.model_dump(mode="json"))
@@ -593,6 +594,15 @@ def create_app(settings: Settings | None = None, *, ai_provider: AIProvider | No
             "html": stored.html,
             "document": stored.document.model_dump(mode="json"),
         }
+
+    @app.delete(
+        "/api/v1/documents/{document_id}/translations/{translation_id}",
+        status_code=204,
+        tags=["ai"],
+    )
+    async def delete_translation(document_id: str, translation_id: str) -> Response:
+        await run_in_threadpool(storage.delete_translation, document_id, translation_id)
+        return Response(status_code=204)
 
     @app.post("/api/v1/documents/{document_id}/chat", tags=["ai"])
     async def chat_endpoint(document_id: str, payload: ChatRequest = Body(...)) -> dict[str, Any]:

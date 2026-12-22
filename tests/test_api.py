@@ -520,6 +520,32 @@ def test_translations_are_saved_and_available_after_restart(tmp_path: Path, fixt
         assert gone.json()["error"]["code"] == "document_not_found"
 
 
+def test_saved_translation_can_be_deleted(tmp_path: Path, fixtures: Path) -> None:
+    provider = FakeTranslationProvider()
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        cache_dir=tmp_path / "cache",
+        web_dist=tmp_path / "web",
+        page_batch_size=2,
+    )
+    with TestClient(create_app(settings, ai_provider=provider)) as client:  # type: ignore[arg-type]
+        document_id = upload(client, fixtures / "test.pdf", "test.pdf").json()["id"]
+        assert client.post(f"/api/v1/documents/{document_id}/analyze", json=heuristic_body()).status_code == 200
+        translated = client.post(
+            f"/api/v1/documents/{document_id}/translate",
+            json={"target_lang": "es"},
+        ).json()
+        translation_id = translated["translation_id"]
+        deleted = client.delete(f"/api/v1/documents/{document_id}/translations/{translation_id}")
+        assert deleted.status_code == 204
+        assert deleted.content == b""
+        listing = client.get(f"/api/v1/documents/{document_id}/translations").json()
+        assert listing["total"] == 0
+        missing = client.delete(f"/api/v1/documents/{document_id}/translations/{translation_id}")
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "translation_not_found"
+
+
 def test_async_translation_job_is_saved(tmp_path: Path, fixtures: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     provider = FakeTranslationProvider()
     monkeypatch.setattr("paperstruct.jobs.create_ai_provider", lambda _settings: provider)

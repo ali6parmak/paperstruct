@@ -10,7 +10,7 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -566,6 +566,14 @@ class TranslationResult(BaseModel):
     created_at: str | None = None
 
 
+class TranslationCache(Protocol):
+    """Narrow cache contract implemented by Storage for resumable translation."""
+
+    def get_cached_translations(self, keys: list[str]) -> dict[str, str]: ...
+
+    def put_cached_translations(self, entries: dict[str, str]) -> None: ...
+
+
 _TRANSLATABLE_TYPES = {
     SegmentType.title,
     SegmentType.section_header,
@@ -687,6 +695,33 @@ def _translate_batch(
             ) from retry_exc
 
 
+def _translation_cache_key(
+    client: AIProvider,
+    *,
+    model: str,
+    target_lang: str,
+    language_name: str,
+    text: str,
+) -> str:
+    base_url = ""
+    try:
+        base_url = str(getattr(client, "base_url", "") or "").rstrip("/")
+    except Exception:
+        base_url = ""
+    material = "\x1f".join(
+        (
+            "paperstruct-translation-v1",
+            str(client.provider_id),
+            base_url,
+            model,
+            target_lang,
+            language_name,
+            text,
+        )
+    )
+    return "v1:" + hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
 def _replace_table_cells(table_html: str, translations: list[str]) -> str:
     iterator = iter(translations)
 
@@ -711,9 +746,15 @@ def translate_document(
     *,
     model: str | None = None,
     pdf_path: str | None = None,
+    cache: TranslationCache | None = None,
     progress: Callable[[float, str, str], None] | None = None,
 ) -> TranslationResult:
-    """Translate a Document's text segments/tables into ``target_lang`` preserving structure."""
+    """Translate a Document's text segments/tables into ``target_lang`` preserving structure.
+
+    When ``cache`` is supplied, completed batches are stored by content-addressed key
+    as soon as each provider request succeeds, and a later retry only sends the
+    missing blocks to the model.
+    """
     lang_code, language_name = normalize_target_language(target_lang)
     resolved_model = client.resolve_model(model)
     emit = lambda p, stage, message="": progress(max(0.0, min(100.0, p)), stage, message) if progress else None  # noqa: E731
@@ -733,19 +774,55 @@ def translate_document(
                         cell_count += 1
 
     emit(5, "Translating", f"Preparing {len(items)} text block(s) for {language_name}")
-    translations: list[str] = []
-    batches = _batch_items([(item[0], item[1], item[2], item[3]) for item in items])
-    for batch_index, batch in enumerate(batches):
-        texts = [item[-1] for item in batch]
-        translated = _translate_batch(client, resolved_model, texts, language_name)
-        if len(translated) != len(texts):
-            raise AiModelError("Translation batch returned the wrong number of items.", code="translation_failed", status_code=502)
-        translations.extend(translated)
-        emit(
-            5 + 80 * (batch_index + 1) / max(1, len(batches)),
-            "Translating",
-            f"Translated batch {batch_index + 1} of {len(batches)}",
+    keys = [
+        _translation_cache_key(
+            client,
+            model=resolved_model,
+            target_lang=lang_code,
+            language_name=language_name,
+            text=item[3],
         )
+        for item in items
+    ]
+    cached: dict[str, str] = cache.get_cached_translations(keys) if cache is not None and keys else {}
+    missing: dict[str, str] = {}
+    for key, item in zip(keys, items, strict=True):
+        if key not in cached and key not in missing:
+            missing[key] = item[3]
+    cached_hits = sum(1 for key in keys if key in cached)
+
+    batches = _batch_items([("cached", key, 0, text) for key, text in missing.items()])
+    if batches:
+        emit(
+            8,
+            "Translating",
+            f"{cached_hits} cached block(s); translating {len(missing)} block(s) in {len(batches)} batch(es)",
+        )
+        for batch_index, batch in enumerate(batches):
+            texts = [str(item[-1]) for item in batch]
+            translated = _translate_batch(client, resolved_model, texts, language_name)
+            if len(translated) != len(texts):
+                raise AiModelError(
+                    "Translation batch returned the wrong number of items.",
+                    code="translation_failed",
+                    status_code=502,
+                )
+            completed = dict(zip((str(item[1]) for item in batch), translated, strict=True))
+            cached.update(completed)
+            if cache is not None:
+                cache.put_cached_translations(completed)
+            emit(
+                8 + 78 * (batch_index + 1) / len(batches),
+                "Translating",
+                f"Translated batch {batch_index + 1} of {len(batches)}"
+                + (f" ({cached_hits} reused from cache)" if cached_hits else ""),
+            )
+    elif not items:
+        emit(40, "Rendering", "No translatable text found; preserving structure")
+    else:
+        emit(50, "Rendering", f"All {len(keys)} text block(s) reused from cache")
+
+    translations = [cached[key] for key in keys]
 
     translated_doc = document.model_copy(deep=True)
     segments_by_id = {segment.id: segment for page in translated_doc.pages for segment in page.segments}

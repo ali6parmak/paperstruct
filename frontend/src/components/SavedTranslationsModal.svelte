@@ -7,12 +7,24 @@
     loading: boolean;
     error: string;
     openingId: string | null;
+    deletingId: string | null;
     onOpen: (item: TranslationSummary) => void;
+    onDelete: (item: TranslationSummary) => void;
     onRefresh: () => void;
     onClose: () => void;
   };
 
-  let { translations, loading, error, openingId, onOpen, onRefresh, onClose }: Props = $props();
+  let {
+    translations,
+    loading,
+    error,
+    openingId,
+    deletingId,
+    onOpen,
+    onDelete,
+    onRefresh,
+    onClose,
+  }: Props = $props();
 
   function formatDate(iso: string): string {
     const date = new Date(iso);
@@ -94,18 +106,33 @@
                   {item.model} · {formatDate(item.created_at)}
                 </span>
               </div>
-              <button
-                class="btn btn-sm btn-primary"
-                onclick={() => onOpen(item)}
-                disabled={openingId !== null}
-                aria-label={`Open and export ${item.language_name} translation`}
-              >
-                {#if openingId === item.id}
-                  <Icon name="loader" size={14} class="spinner" /> Opening…
-                {:else}
-                  <Icon name="file" size={14} /> Open &amp; export
-                {/if}
-              </button>
+              <div class="row-actions">
+                <button
+                  class="btn btn-sm btn-primary"
+                  onclick={() => onOpen(item)}
+                  disabled={openingId !== null || deletingId !== null}
+                  aria-label={`Open and export ${item.language_name} translation`}
+                >
+                  {#if openingId === item.id}
+                    <Icon name="loader" size={14} class="spinner" /> Opening…
+                  {:else}
+                    <Icon name="file" size={14} /> Open &amp; export
+                  {/if}
+                </button>
+                <button
+                  class="delete-btn"
+                  onclick={() => onDelete(item)}
+                  disabled={openingId !== null || deletingId !== null}
+                  title={`Delete ${item.language_name} translation`}
+                  aria-label={`Delete ${item.language_name} translation`}
+                >
+                  {#if deletingId === item.id}
+                    <Icon name="loader" size={14} class="spinner" />
+                  {:else}
+                    <Icon name="trash" size={14} />
+                  {/if}
+                </button>
+              </div>
             </article>
           {/each}
         </div>
@@ -275,6 +302,33 @@
     border-radius: 12px;
     background: var(--surface);
   }
+  .row-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .delete-btn {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  }
+  .delete-btn:hover:not(:disabled) {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+    background: var(--danger-soft);
+  }
+  .delete-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
   .lang-badge {
     flex: none;
     width: 42px;
@@ -337,8 +391,11 @@
     .translation-copy {
       min-width: 150px;
     }
-    .translation-row .btn {
+    .translation-row .row-actions {
       width: 100%;
+    }
+    .translation-row .row-actions .btn {
+      flex: 1;
       justify-content: center;
     }
     .modal-foot {
