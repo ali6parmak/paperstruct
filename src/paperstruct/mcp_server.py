@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
 from paperstruct.ai import retrieve_chunks
@@ -239,6 +240,12 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
     @server.tool(
         name="list_documents",
         description="List PDF documents already stored in this Paperstruct library.",
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        ),
     )
     def list_documents(limit: int = 20) -> dict[str, Any]:
         if limit < 1 or limit > 100:
@@ -267,6 +274,12 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
             "Use absolute paths when possible. The default neural layout model downloads ~153 MB on "
             "first use; select layout='heuristic' for an offline, model-free pass. Set tables/formulas "
             "to false to skip optional structure recognition. Long documents may take a while."
+        ),
+        annotations=ToolAnnotations(
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=False,
+            openWorldHint=True,
         ),
     )
     def analyze_document(
@@ -356,6 +369,12 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
             "Return compact metadata, segment counts, headings, bookmarks and analysis warnings for "
             "an analyzed document. Does not dump the full canonical JSON."
         ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        ),
     )
     def get_document_summary(document_id: str) -> dict[str, Any]:
         try:
@@ -371,6 +390,12 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
             "Returns page, segment_id, segment type, text excerpt and score for citations. "
             "If query is empty and page is given, returns the page's ordered text segments instead. "
             "Set page to focus retrieval on one page (1-based)."
+        ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
         ),
     )
     def search_document(
@@ -429,6 +454,12 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
             "(alias md), html, json or zip. Writes the file to output_path (file or directory; defaults "
             "to the current working directory) and returns the absolute path, size and a short excerpt. "
             "Picture assets are written next to the file unless embed_images=true or format=zip."
+        ),
+        annotations=ToolAnnotations(
+            readOnlyHint=False,
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=False,
         ),
     )
     def export_document(

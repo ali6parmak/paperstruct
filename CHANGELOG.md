@@ -13,6 +13,7 @@ All notable changes to Paperstruct are documented here. The format follows
 
 ### Fixed
 
+- MCP tools now advertise explicit `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` annotations so hosts can warn users before mutating actions.
 - Benchmark documentation now explicitly labels CPU-only regression timings and measured CUDA latency; previously reported ~1.7-2.0 s/page was ambiguous CPU-only data.
 
 ## [0.1.0] - 2026-12-22

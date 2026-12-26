@@ -47,14 +47,32 @@ async def _exercise_mcp(tmp_path: Path) -> None:
         initialized = await session.initialize()
         assert initialized.serverInfo.name == "Paperstruct"
         tools = await session.list_tools()
-        names = {tool.name for tool in tools.tools}
+        tools_by_name = {tool.name: tool for tool in tools.tools}
         assert {
             "list_documents",
             "analyze_pdf",
             "get_document_summary",
             "search_document",
             "export_document",
-        } <= names
+        } <= tools_by_name.keys()
+
+        expected_annotations = {
+            "list_documents": (True, False, True, False),
+            "analyze_pdf": (False, False, False, True),
+            "get_document_summary": (True, False, True, False),
+            "search_document": (True, False, True, False),
+            "export_document": (False, True, True, False),
+        }
+        for name, expected in expected_annotations.items():
+            annotations = tools_by_name[name].annotations
+            assert annotations is not None, f"{name} must declare tool annotations"
+            actual = (
+                annotations.readOnlyHint,
+                annotations.destructiveHint,
+                annotations.idempotentHint,
+                annotations.openWorldHint,
+            )
+            assert actual == expected, f"{name} annotations {actual!r} != {expected!r}"
 
         listed = _tool_payload(await session.call_tool("list_documents", {}))
         assert listed["documents"] == []
