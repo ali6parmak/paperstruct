@@ -4,6 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776ab.svg)](pyproject.toml)
 [![Docker Hub](https://img.shields.io/docker/v/ali6parmak/paperstruct?label=docker%20hub&sort=semver)](https://hub.docker.com/r/ali6parmak/paperstruct)
+[![M8ven Score](https://m8ven.ai/badge/mcp/ali6parmak-paperstruct-8fcvtg?v=c0533f4149aee22cffc1bd1cc915ceb1)](https://m8ven.ai/mcp/ali6parmak-paperstruct-8fcvtg?s=readme)
 
 **Turn any PDF into structured, readable content.**
 
